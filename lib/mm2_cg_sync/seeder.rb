@@ -2,12 +2,12 @@
 
 module Mm2CgSync
   # Gives a group a starting offset for partitions MM2 is assigned but hasn't committed yet, so lag tools can see them.
-  # The offset is exactly where MM2 starts, or nothing, so the group stays accurate enough to resume MM2 from:
+  # It only seeds an offset that's exactly where MM2 starts, so a deployment resuming from the group behaves just as
+  # it would without the seed:
   # - start_group's committed offset, if it has one
   # - otherwise, for auto.offset.reset=earliest, the first offset still in the partition
-  # - for latest, the end, but only if the partition is empty. Otherwise MM2 started at whatever the end was when its
-  #   task started, which nothing records, so the partition is left out.
-  # - for none, nothing: MM2 fails the task instead of starting.
+  # - for latest or none, nothing. With latest, MM2 starts at whatever the end was when its task started, which
+  #   nothing records; with none, it fails the task.
   class Seeder
     def initialize(source:, committer:)
       @source = source
@@ -34,11 +34,7 @@ module Mm2CgSync
     private
 
     def reset_offset(partition, policy)
-      low, high = @source.watermarks(partition)
-      case policy
-      when "earliest" then low
-      when "latest" then high if low == high
-      end
+      @source.watermarks(partition).first if policy == "earliest"
     end
   end
 end

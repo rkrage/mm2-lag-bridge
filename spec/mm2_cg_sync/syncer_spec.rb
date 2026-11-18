@@ -129,8 +129,7 @@ RSpec.describe Mm2CgSync::Syncer do
 
       syncer.sync(max_seconds: 5)
 
-      # With latest, only the empty partition has a known starting offset.
-      expect(local_committer.commits).to eq([["mm2-local-to-global", { ["orders", 3] => 0 }]])
+      expect(local_committer.commits).to be_empty
     end
 
     it "seeds each partition only once" do

@@ -18,15 +18,12 @@ pipeline from an idle one.
 2. **Commits MM2's progress.** Every `interval_seconds`, for each source partition that moved, it commits `offset + 1`
    to the connector's consumer group on the source cluster.
 3. **Seeds partitions MM2 hasn't committed yet.** An assigned partition with no offset in the group gets the offset
-   MM2 will start from, so it shows up in lag tools. The group only ever gets exact starting points, so it's accurate
-   enough to resume MM2 from (for example after renaming the connector):
+   MM2 will start from, so it shows up in lag tools. It only seeds exact starting points, so an MM2 deployment resuming
+   from the group (for example after renaming the connector) behaves just as it would without the seed:
    - **`source.consumer.group.id`:** that group's committed offset, if the connector has one
    - **`auto.offset.reset=earliest`** (MM2's default): the first offset still in the partition
-   - **`latest`:** the end, but only for an empty partition. Otherwise MM2 started at whatever the end was when its task
-     started, which nothing records, so the partition is left out until MM2 commits.
-   - **`none`:** nothing, because MM2 fails the task instead of starting
-
-   An empty partition gets its end offset, so it shows no lag.
+   - **`latest` or `none`:** nothing. With `latest`, MM2 starts at whatever the end was when its task started, which
+     nothing records; with `none`, it fails the task. These partitions appear once MM2 commits.
 
 Notes:
 - **The group lags MM2 by up to Connect's `offset.flush.interval.ms` plus `interval_seconds`.**
