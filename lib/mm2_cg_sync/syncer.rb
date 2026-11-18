@@ -1,17 +1,21 @@
 # frozen_string_literal: true
 
 require "logger"
+require "set"
 
 module Mm2CgSync
-  # Keeps each connector's consumer group in step with the offsets MM2 has committed to Kafka Connect.
+  # Keeps each connector's consumer group in step with the offsets MM2 has committed to Kafka Connect, and seeds a
+  # starting offset for assigned partitions MM2 hasn't committed yet.
   class Syncer
-    def initialize(reader:, store:, connectors:, committers:, logger: Logger.new($stdout))
-      @reader = reader
-      @store = store
+    def initialize(offsets_reader:, configs_reader:, connectors:, committers:, seeders:, logger: Logger.new($stdout))
+      @readers = { offsets_reader => OffsetStore.new, configs_reader => ConfigsStore.new }
+      @offsets, @configs = @readers.values
       @connectors = connectors
       @committers = committers # group => GroupCommitter
+      @seeders = seeders # group => Seeder
       @logger = logger
       @committed = Hash.new { |hash, group| hash[group] = {} }
+      @has_offset = Hash.new { |hash, group| hash[group] = Set.new }
       @caught_up = false
       @running = true
     end
@@ -33,30 +37,53 @@ module Mm2CgSync
       @running = false
     end
 
-    # Reads new offsets, then commits any that changed. The first pass reads the whole offsets topic first.
+    # Reads new records from both Connect topics (the whole topics on the first pass), then syncs every connector.
     def sync(max_seconds:)
-      if @caught_up
-        @reader.read(max_seconds: max_seconds) { |key, value| @store.apply(key, value) }
-      else
-        @reader.catch_up { |key, value| @store.apply(key, value) }
-        @caught_up = true
+      @readers.each do |reader, store|
+        if @caught_up
+          reader.read(max_seconds: max_seconds) { |key, value| store.apply(key, value) }
+        else
+          reader.catch_up { |key, value| store.apply(key, value) }
+        end
       end
+      @caught_up = true
 
-      @connectors.each { |connector| sync_connector(connector) }
+      @connectors.each do |connector|
+        commit_offsets(connector)
+        seed_missing(connector)
+      end
     end
 
     private
 
-    def sync_connector(connector)
+    def commit_offsets(connector)
       group = connector.group
-      changed = @store.group_offsets(connector.name).reject { |source, offset| @committed[group][source] == offset }
+      changed = @offsets.group_offsets(connector.name).reject { |source, offset| @committed[group][source] == offset }
       return if changed.empty?
 
       @committers.fetch(group).commit(group, changed)
       @committed[group].merge!(changed)
+      @has_offset[group].merge(changed.keys)
       @logger.info("committed #{changed.size} partition(s) to #{group}")
     rescue StandardError => e
       @logger.error("failed to sync #{connector.name} to #{group}: #{e.class}: #{e.message}")
+    end
+
+    # Partitions with MM2 offsets are left to commit_offsets, even if their last commit failed.
+    def seed_missing(connector)
+      group = connector.group
+      missing = @configs.assigned_partitions(connector.name) - @has_offset[group] -
+                @offsets.group_offsets(connector.name).keys
+      return if missing.empty?
+
+      found = @seeders.fetch(group).seed(
+        group: group, partitions: missing,
+        reset_policy: @configs.reset_policy(connector.name), start_group: @configs.start_group(connector.name)
+      )
+      @has_offset[group].merge(found.keys)
+      @logger.info("#{found.size} assigned partition(s) without MM2 offsets now have a starting offset in #{group}")
+    rescue StandardError => e
+      @logger.error("failed to seed #{group}: #{e.class}: #{e.message}")
     end
 
     # Sleeps in short steps so stop takes effect quickly.

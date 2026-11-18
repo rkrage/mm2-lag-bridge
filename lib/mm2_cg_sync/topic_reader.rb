@@ -3,9 +3,9 @@
 require "rdkafka"
 
 module Mm2CgSync
-  # Reads Kafka Connect's offsets topic from the beginning and follows it. Uses manual assignment, so it never joins or
-  # commits to a consumer group.
-  class OffsetsReader
+  # Reads one of Kafka Connect's internal topics from the beginning and follows it. Uses manual assignment, so it never
+  # joins or commits to a consumer group.
+  class TopicReader
     POLL_MS = 500
 
     def self.connect(kafka, topic)

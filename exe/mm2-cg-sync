@@ -16,11 +16,17 @@ end
 $stdout.sync = true
 logger = Logger.new($stdout)
 
-reader = Mm2CgSync::OffsetsReader.connect(config.offsets_kafka, config.offsets_topic)
+readers = [config.offsets_topic, config.configs_topic].map do |topic|
+  Mm2CgSync::TopicReader.connect(config.connect_kafka, topic)
+end
 committers = config.connectors.to_h { |c| [c.group, Mm2CgSync::GroupCommitter.connect(c.source_kafka)] }
+sources = config.connectors.to_h { |c| [c.group, Mm2CgSync::SourceCluster.connect(c.source_kafka)] }
+seeders = committers.to_h do |group, committer|
+  [group, Mm2CgSync::Seeder.new(source: sources[group], committer: committer)]
+end
 syncer = Mm2CgSync::Syncer.new(
-  reader: reader, store: Mm2CgSync::OffsetStore.new, connectors: config.connectors,
-  committers: committers, logger: logger
+  offsets_reader: readers[0], configs_reader: readers[1], connectors: config.connectors,
+  committers: committers, seeders: seeders, logger: logger
 )
 
 %w[INT TERM].each { |signal| trap(signal) { syncer.stop } }
@@ -30,7 +36,8 @@ logger.info("syncing #{config.connectors.size} connector(s) from #{config.offset
 begin
   syncer.run(interval_seconds: config.interval_seconds)
 ensure
-  reader.close
+  readers.each(&:close)
   committers.each_value(&:close)
+  sources.each_value(&:close)
   logger.info("stopped")
 end

@@ -5,7 +5,11 @@ require "tempfile"
 RSpec.describe Mm2CgSync::Config do
   let(:settings) do
     {
-      "offsets" => { "topic" => "mm2-offsets.source.internal", "kafka" => { "bootstrap.servers" => "target:9092" } },
+      "connect" => {
+        "offsets_topic" => "mm2-offsets.source.internal",
+        "configs_topic" => "mm2-configs.source.internal",
+        "kafka" => { "bootstrap.servers" => "target:9092" },
+      },
       "connectors" => [
         { "name" => "MirrorSourceConnector", "group" => "mm2-source-to-target",
           "source" => { "bootstrap.servers" => "source:9092", "security.protocol" => "SASL_SSL" } },
@@ -13,11 +17,12 @@ RSpec.describe Mm2CgSync::Config do
     }
   end
 
-  it "reads the offsets topic, its cluster, and each connector" do
+  it "reads the Connect topics, their cluster, and each connector" do
     config = described_class.new(settings)
 
     expect(config.offsets_topic).to eq("mm2-offsets.source.internal")
-    expect(config.offsets_kafka).to eq("bootstrap.servers" => "target:9092")
+    expect(config.configs_topic).to eq("mm2-configs.source.internal")
+    expect(config.connect_kafka).to eq("bootstrap.servers" => "target:9092")
     expect(config.connectors.map(&:to_h)).to eq([
       { name: "MirrorSourceConnector", group: "mm2-source-to-target",
         source_kafka: { "bootstrap.servers" => "source:9092", "security.protocol" => "SASL_SSL" } },
@@ -32,8 +37,9 @@ RSpec.describe Mm2CgSync::Config do
   it "loads YAML rendered with ERB" do
     file = Tempfile.new(["config", ".yml"])
     file.write(<<~YAML)
-      offsets:
-        topic: offsets
+      connect:
+        offsets_topic: offsets
+        configs_topic: configs
         kafka:
           bootstrap.servers: target:9092
       connectors:
@@ -51,8 +57,9 @@ RSpec.describe Mm2CgSync::Config do
   end
 
   {
-    "a missing offsets topic" => ->(s) { s["offsets"].delete("topic") },
-    "offsets without bootstrap.servers" => ->(s) { s["offsets"]["kafka"] = {} },
+    "a missing offsets topic" => ->(s) { s["connect"].delete("offsets_topic") },
+    "a missing configs topic" => ->(s) { s["connect"].delete("configs_topic") },
+    "connect without bootstrap.servers" => ->(s) { s["connect"]["kafka"] = {} },
     "no connectors" => ->(s) { s["connectors"] = [] },
     "a connector without a group" => ->(s) { s["connectors"][0].delete("group") },
     "a connector without a source cluster" => ->(s) { s["connectors"][0].delete("source") },

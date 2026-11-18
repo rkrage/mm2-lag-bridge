@@ -12,25 +12,30 @@ pipeline from an idle one.
 
 ## How it works
 
-1. Reads Kafka Connect's offsets topic (on the cluster the Connect workers use, usually the target) from the
-   beginning and keeps following it. These are the offsets MM2 has written to the target and committed.
-2. Every `interval_seconds`, commits `offset + 1` for each source partition that moved to the connector's consumer
-   group on the source cluster.
+1. **Reads Kafka Connect's offsets and configs topics** from the beginning and keeps following them. They live on the
+   cluster the Connect workers use, usually the target. The offsets are what MM2 has written to the target and
+   committed, and the configs say which source partitions each connector's tasks are assigned.
+2. **Commits MM2's progress.** Every `interval_seconds`, for each source partition that moved, it commits `offset + 1`
+   to the connector's consumer group on the source cluster.
+3. **Seeds partitions MM2 hasn't committed yet.** An assigned partition with no offset in the group gets the offset
+   MM2 itself will start from, so it shows up in lag tools. That's the committed offset of the connector's
+   `source.consumer.group.id` if it has one, otherwise the connector's `auto.offset.reset` (MM2's default, `earliest`:
+   the first offset in the partition; `latest`: the end). An empty partition is seeded at its end, so it shows no lag.
 
 Notes:
 - **The group lags MM2 by up to Connect's `offset.flush.interval.ms` plus `interval_seconds`.**
-- **Partitions MM2 hasn't committed yet aren't in the group,** so lag tools won't show them.
 - **When MM2's offsets are reset (tombstoned), the group keeps its last offsets** until MM2 commits new ones.
 - **Use a dedicated group.** MM2 never joins it, so it stays empty and accepts commits. Don't point this at a group
-  that real consumers use.
+  that real consumers use. MM2's own `source.consumer.group.id` is a good choice: MM2 only reads it at first start.
 
 ## Configuration
 
 ```yaml
 interval_seconds: 10                         # default 10
-offsets:
-  topic: mm2-offsets.source.internal         # Kafka Connect's offsets topic
-  kafka:                                     # librdkafka settings for the cluster it's on
+connect:                                     # the Kafka Connect cluster running MirrorSourceConnector
+  offsets_topic: mm2-offsets.source.internal
+  configs_topic: mm2-configs.source.internal
+  kafka:                                     # librdkafka settings for the cluster those topics are on
     bootstrap.servers: target:9092
 connectors:
   - name: MirrorSourceConnector              # connector name, as in the offsets topic
@@ -48,7 +53,7 @@ The file is rendered with ERB, so secrets can come from the environment. Cluster
 supports works (SCRAM, PLAIN, mTLS, OAUTHBEARER/OIDC, Kerberos).
 
 Permissions:
-- **Offsets cluster:** read the offsets topic.
+- **Connect cluster:** read the offsets and configs topics.
 - **Source cluster:** describe and read the consumer groups, and read the mirrored topics.
 
 ## Running

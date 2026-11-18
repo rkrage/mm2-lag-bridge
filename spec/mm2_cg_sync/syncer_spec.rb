@@ -5,7 +5,6 @@ require "stringio"
 
 RSpec.describe Mm2CgSync::Syncer do
   let(:log) { StringIO.new }
-  let(:store) { Mm2CgSync::OffsetStore.new }
   let(:connectors) do
     [
       Mm2CgSync::Config::Connector.new(name: "local-to-global", group: "mm2-local-to-global", source_kafka: {}),
@@ -15,42 +14,61 @@ RSpec.describe Mm2CgSync::Syncer do
   let(:local_committer) { Fakes::Committer.new }
   let(:global_committer) { Fakes::Committer.new }
   let(:committers) { { "mm2-local-to-global" => local_committer, "mm2-global-to-local" => global_committer } }
+  let(:source) { Fakes::Source.new }
+  let(:seeders) do
+    committers.transform_values { |committer| Mm2CgSync::Seeder.new(source: source, committer: committer) }
+  end
+  let(:configs_reader) { Fakes::Reader.new }
 
-  def record(connector, topic, partition, offset)
+  def offset(connector, topic, partition, offset)
     key = JSON.generate([connector, { "cluster" => "source", "partition" => partition, "topic" => topic }])
     [key, offset && JSON.generate("offset" => offset)]
   end
 
-  def syncer(reader)
-    described_class.new(reader: reader, store: store, connectors: connectors, committers: committers,
-                        logger: Logger.new(log))
+  # Records for a connector whose single task is assigned the given partitions.
+  def assignment(connector, partitions, settings = {})
+    [
+      ["connector-#{connector}", JSON.generate("properties" => settings)],
+      ["task-#{connector}-0", JSON.generate("properties" => { "task.assigned.partitions" => partitions })],
+      ["commit-#{connector}", JSON.generate("tasks" => 1)],
+    ]
   end
 
-  it "reads the whole offsets topic first, then commits each connector's offsets to its own group" do
-    reader = Fakes::Reader.new([
-      record("local-to-global", "orders", 0, 10),
-      record("local-to-global", "orders", 0, 41),
-      record("global-to-local", "orders_global", 3, 7),
+  def p(topic, partition)
+    Mm2CgSync::OffsetStore::SourcePartition.new(topic, partition)
+  end
+
+  def syncer(offsets_reader)
+    described_class.new(offsets_reader: offsets_reader, configs_reader: configs_reader, connectors: connectors,
+                        committers: committers, seeders: seeders, logger: Logger.new(log))
+  end
+
+  it "reads both topics in full first, then commits each connector's offsets to its own group" do
+    offsets_reader = Fakes::Reader.new([
+      offset("local-to-global", "orders", 0, 10),
+      offset("local-to-global", "orders", 0, 41),
+      offset("global-to-local", "orders_global", 3, 7),
     ])
 
-    syncer(reader).sync(max_seconds: 5)
+    syncer(offsets_reader).sync(max_seconds: 5)
 
-    expect(reader.reads).to eq([:catch_up])
+    expect(offsets_reader.reads).to eq([:catch_up])
+    expect(configs_reader.reads).to eq([:catch_up])
     expect(local_committer.commits).to eq([["mm2-local-to-global", { ["orders", 0] => 42 }]])
     expect(global_committer.commits).to eq([["mm2-global-to-local", { ["orders_global", 3] => 8 }]])
   end
 
   it "only commits partitions whose offsets moved since the last commit" do
-    reader = Fakes::Reader.new(
-      [record("local-to-global", "orders", 0, 10), record("local-to-global", "orders", 1, 20)],
-      [record("local-to-global", "orders", 1, 25)],
+    offsets_reader = Fakes::Reader.new(
+      [offset("local-to-global", "orders", 0, 10), offset("local-to-global", "orders", 1, 20)],
+      [offset("local-to-global", "orders", 1, 25)],
       []
     )
-    syncer = syncer(reader)
+    syncer = syncer(offsets_reader)
 
     3.times { syncer.sync(max_seconds: 5) }
 
-    expect(reader.reads).to eq([:catch_up, 5, 5])
+    expect(offsets_reader.reads).to eq([:catch_up, 5, 5])
     expect(local_committer.commits).to eq([
       ["mm2-local-to-global", { ["orders", 0] => 11, ["orders", 1] => 21 }],
       ["mm2-local-to-global", { ["orders", 1] => 26 }],
@@ -58,9 +76,9 @@ RSpec.describe Mm2CgSync::Syncer do
   end
 
   it "doesn't commit anything for a reset (tombstoned) partition" do
-    reader = Fakes::Reader.new([record("local-to-global", "orders", 0, 10), record("local-to-global", "orders", 0, nil)])
+    offsets_reader = Fakes::Reader.new([offset("local-to-global", "orders", 0, 10), offset("local-to-global", "orders", 0, nil)])
 
-    syncer(reader).sync(max_seconds: 5)
+    syncer(offsets_reader).sync(max_seconds: 5)
 
     expect(local_committer.commits).to be_empty
   end
@@ -68,11 +86,11 @@ RSpec.describe Mm2CgSync::Syncer do
   it "retries a failed commit on the next sync and keeps syncing other connectors" do
     failing = Fakes::Committer.new(fail_times: 1)
     committers["mm2-local-to-global"] = failing
-    reader = Fakes::Reader.new(
-      [record("local-to-global", "orders", 0, 10), record("global-to-local", "orders_global", 0, 5)],
+    offsets_reader = Fakes::Reader.new(
+      [offset("local-to-global", "orders", 0, 10), offset("global-to-local", "orders_global", 0, 5)],
       []
     )
-    syncer = syncer(reader)
+    syncer = syncer(offsets_reader)
 
     syncer.sync(max_seconds: 5)
     expect(failing.commits).to be_empty
@@ -83,12 +101,58 @@ RSpec.describe Mm2CgSync::Syncer do
     expect(failing.commits).to eq([["mm2-local-to-global", { ["orders", 0] => 11 }]])
   end
 
-  it "keeps running after a failed sync until stopped" do
-    reader = Fakes::Reader.new
-    def reader.catch_up
-      raise "can't reach the offsets cluster"
+  describe "assigned partitions without MM2 offsets" do
+    let(:source) do
+      Fakes::Source.new(
+        committed: { "mm2-local-to-global" => { p("orders", 2) => 30 } },
+        watermarks: { p("orders", 0) => [0, 50], p("orders", 1) => [100, 500], p("orders", 3) => [0, 0] }
+      )
     end
-    syncer = syncer(reader)
+    let(:configs_reader) { Fakes::Reader.new(assignment("local-to-global", "orders-0,orders-1,orders-2,orders-3")) }
+
+    it "seeds the ones the group has no offset for, and leaves the rest alone" do
+      syncer(Fakes::Reader.new([offset("local-to-global", "orders", 0, 9)])).sync(max_seconds: 5)
+
+      expect(local_committer.commits).to eq([
+        ["mm2-local-to-global", { ["orders", 0] => 10 }],
+        ["mm2-local-to-global", { ["orders", 1] => 100, ["orders", 3] => 0 }],
+      ])
+    end
+
+    it "uses the connector's reset policy" do
+      configs_reader = Fakes::Reader.new(assignment("local-to-global", "orders-1", "source.consumer.auto.offset.reset" => "latest"))
+      syncer = described_class.new(offsets_reader: Fakes::Reader.new, configs_reader: configs_reader,
+                                   connectors: connectors, committers: committers, seeders: seeders,
+                                   logger: Logger.new(log))
+
+      syncer.sync(max_seconds: 5)
+
+      expect(local_committer.commits).to eq([["mm2-local-to-global", { ["orders", 1] => 500 }]])
+    end
+
+    it "seeds each partition only once" do
+      syncer = syncer(Fakes::Reader.new)
+
+      3.times { syncer.sync(max_seconds: 5) }
+
+      expect(local_committer.commits.size).to eq(1)
+    end
+
+    it "leaves a seeded partition to MM2's offsets once MM2 commits" do
+      syncer = syncer(Fakes::Reader.new([], [offset("local-to-global", "orders", 1, 120)]))
+
+      2.times { syncer.sync(max_seconds: 5) }
+
+      expect(local_committer.commits.last).to eq(["mm2-local-to-global", { ["orders", 1] => 121 }])
+    end
+  end
+
+  it "keeps running after a failed sync until stopped" do
+    offsets_reader = Fakes::Reader.new
+    def offsets_reader.catch_up
+      raise "can't reach the Connect cluster"
+    end
+    syncer = syncer(offsets_reader)
 
     thread = Thread.new { syncer.run(interval_seconds: 0.05) }
     sleep 0.2

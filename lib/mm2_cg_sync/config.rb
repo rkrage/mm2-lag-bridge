@@ -7,9 +7,10 @@ module Mm2CgSync
   # Settings from a YAML file (rendered with ERB first, so secrets can come from the environment):
   #
   #   interval_seconds: 10
-  #   offsets:
-  #     topic: mm2-offsets.source.internal       # Kafka Connect's offsets topic
-  #     kafka:                                    # librdkafka config for the cluster it lives on
+  #   connect:                                    # the Kafka Connect cluster running MirrorSourceConnector
+  #     offsets_topic: mm2-offsets.source.internal
+  #     configs_topic: mm2-configs.source.internal
+  #     kafka:                                    # librdkafka config for the cluster those topics live on
   #       bootstrap.servers: target:9092
   #   connectors:
   #     - name: MirrorSourceConnector             # connector name, as in the offsets topic
@@ -25,7 +26,7 @@ module Mm2CgSync
 
     DEFAULT_INTERVAL_SECONDS = 10
 
-    attr_reader :interval_seconds, :offsets_topic, :offsets_kafka, :connectors
+    attr_reader :interval_seconds, :offsets_topic, :configs_topic, :connect_kafka, :connectors
 
     def self.load(path)
       new(YAML.safe_load(ERB.new(File.read(path)).result))
@@ -37,11 +38,12 @@ module Mm2CgSync
       @interval_seconds = settings.fetch("interval_seconds", DEFAULT_INTERVAL_SECONDS)
       raise Error, "interval_seconds must be a positive number" unless @interval_seconds.is_a?(Numeric) && @interval_seconds.positive?
 
-      offsets = settings["offsets"]
-      raise Error, "offsets must be a mapping" unless offsets.is_a?(Hash)
+      connect = settings["connect"]
+      raise Error, "connect must be a mapping" unless connect.is_a?(Hash)
 
-      @offsets_topic = string(offsets["topic"], "offsets.topic")
-      @offsets_kafka = kafka(offsets["kafka"], "offsets.kafka")
+      @offsets_topic = string(connect["offsets_topic"], "connect.offsets_topic")
+      @configs_topic = string(connect["configs_topic"], "connect.configs_topic")
+      @connect_kafka = kafka(connect["kafka"], "connect.kafka")
       @connectors = build_connectors(settings["connectors"])
     end
 

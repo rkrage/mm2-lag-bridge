@@ -82,6 +82,22 @@ module Fakes
     end
   end
 
+  # Stands in for SourceCluster: fixed committed offsets per group and watermarks per partition.
+  class Source
+    def initialize(committed: {}, watermarks: {})
+      @committed = committed
+      @watermarks = watermarks
+    end
+
+    def committed(group, partitions)
+      @committed.fetch(group, {}).slice(*partitions)
+    end
+
+    def watermarks(partition)
+      @watermarks.fetch(partition)
+    end
+  end
+
   # Replays a list of [key, value] records, the first pass via catch_up and later ones via read.
   class Reader
     attr_reader :reads
