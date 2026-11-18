@@ -120,14 +120,17 @@ RSpec.describe Mm2CgSync::Syncer do
     end
 
     it "uses the connector's reset policy" do
-      configs_reader = Fakes::Reader.new(assignment("local-to-global", "orders-1", "source.consumer.auto.offset.reset" => "latest"))
+      configs_reader = Fakes::Reader.new(
+        assignment("local-to-global", "orders-1,orders-3", "source.consumer.auto.offset.reset" => "latest")
+      )
       syncer = described_class.new(offsets_reader: Fakes::Reader.new, configs_reader: configs_reader,
                                    connectors: connectors, committers: committers, seeders: seeders,
                                    logger: Logger.new(log))
 
       syncer.sync(max_seconds: 5)
 
-      expect(local_committer.commits).to eq([["mm2-local-to-global", { ["orders", 1] => 500 }]])
+      # With latest, only the empty partition has a known starting offset.
+      expect(local_committer.commits).to eq([["mm2-local-to-global", { ["orders", 3] => 0 }]])
     end
 
     it "seeds each partition only once" do

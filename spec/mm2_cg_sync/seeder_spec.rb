@@ -31,10 +31,17 @@ RSpec.describe Mm2CgSync::Seeder do
     expect(result).to eq(p(0) => 5, p(2) => 20)
   end
 
-  it "seeds the end of the partition for latest" do
-    seeder.seed(group: "mm2-group", partitions: [p(2)], reset_policy: "latest")
+  it "doesn't seed a partition with records for latest, since where MM2 started isn't known" do
+    result = seeder.seed(group: "mm2-group", partitions: [p(2)], reset_policy: "latest")
 
-    expect(committer.commits).to eq([["mm2-group", { ["orders", 2] => 80 }]])
+    expect(committer.commits).to be_empty
+    expect(result).to be_empty
+  end
+
+  it "seeds an empty partition at its end for latest" do
+    seeder.seed(group: "mm2-group", partitions: [p(3)], reset_policy: "latest")
+
+    expect(committer.commits).to eq([["mm2-group", { ["orders", 3] => 7 }]])
   end
 
   it "seeds an empty partition at its end, so it shows no lag" do
@@ -44,9 +51,9 @@ RSpec.describe Mm2CgSync::Seeder do
   end
 
   it "prefers MM2's start group over the reset policy" do
-    seeder.seed(group: "mm2-group", partitions: [p(1), p(2)], reset_policy: "latest", start_group: "mirrormaker-legacy")
+    seeder.seed(group: "mm2-group", partitions: [p(1), p(2)], reset_policy: "earliest", start_group: "mirrormaker-legacy")
 
-    expect(committer.commits).to eq([["mm2-group", { ["orders", 1] => 70, ["orders", 2] => 80 }]])
+    expect(committer.commits).to eq([["mm2-group", { ["orders", 1] => 70, ["orders", 2] => 20 }]])
   end
 
   it "doesn't seed for a reset policy of none" do
