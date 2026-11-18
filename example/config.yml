@@ -1,0 +1,10 @@
+interval_seconds: 5
+offsets:
+  topic: mm2-example-offsets
+  kafka:
+    bootstrap.servers: target:9092
+connectors:
+  - name: mirror-source
+    group: mm2-source-to-target
+    source:
+      bootstrap.servers: source:9092

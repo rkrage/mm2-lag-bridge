@@ -1,0 +1,61 @@
+# A complete local example: MirrorMaker 2 mirrors `orders` from `source` to `target`, and mm2-cg-sync copies its
+# progress into the `mm2-source-to-target` consumer group on `source`. See the README.
+
+x-kafka: &kafka
+  image: apache/kafka:3.9.1
+  healthcheck:
+    test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
+    interval: 5s
+    timeout: 10s
+    retries: 20
+
+x-kafka-env: &kafka-env
+  KAFKA_NODE_ID: 1
+  KAFKA_PROCESS_ROLES: broker,controller
+  KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+  KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
+services:
+  source:
+    <<: *kafka
+    environment:
+      <<: *kafka-env
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://source:9092
+
+  target:
+    <<: *kafka
+    environment:
+      <<: *kafka-env
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://target:9092
+
+  connect:
+    image: apache/kafka:3.9.1
+    command: ["/opt/kafka/bin/connect-distributed.sh", "/example/worker.properties"]
+    volumes:
+      - ./example:/example:ro
+    depends_on:
+      source: { condition: service_healthy }
+      target: { condition: service_healthy }
+
+  setup:
+    image: apache/kafka:3.9.1
+    command: ["/example/setup.sh"]
+    volumes:
+      - ./example:/example:ro
+    depends_on:
+      source: { condition: service_healthy }
+      connect: { condition: service_started }
+
+  mm2-cg-sync:
+    build: .
+    volumes:
+      - ./example/config.yml:/config/config.yml:ro
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    restart: on-failure

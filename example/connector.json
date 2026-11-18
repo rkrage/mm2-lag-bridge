@@ -1,0 +1,16 @@
+{
+  "name": "mirror-source",
+  "config": {
+    "connector.class": "org.apache.kafka.connect.mirror.MirrorSourceConnector",
+    "source.cluster.alias": "source",
+    "target.cluster.alias": "target",
+    "source.cluster.bootstrap.servers": "source:9092",
+    "target.cluster.bootstrap.servers": "target:9092",
+    "topics": "orders",
+    "tasks.max": "2",
+    "replication.factor": "1",
+    "offset-syncs.topic.replication.factor": "1",
+    "sync.topic.acls.enabled": "false",
+    "refresh.topics.interval.seconds": "10"
+  }
+}

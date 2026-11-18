@@ -1,0 +1,36 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+$LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
+require "logger"
+require "mm2_cg_sync"
+
+path = ARGV.fetch(0) { abort "usage: mm2-cg-sync CONFIG_FILE" }
+
+begin
+  config = Mm2CgSync::Config.load(path)
+rescue Mm2CgSync::Config::Error, SystemCallError, Psych::Exception => e
+  abort "invalid config #{path}: #{e.message}"
+end
+
+$stdout.sync = true
+logger = Logger.new($stdout)
+
+reader = Mm2CgSync::OffsetsReader.connect(config.offsets_kafka, config.offsets_topic)
+committers = config.connectors.to_h { |c| [c.group, Mm2CgSync::GroupCommitter.connect(c.source_kafka)] }
+syncer = Mm2CgSync::Syncer.new(
+  reader: reader, store: Mm2CgSync::OffsetStore.new, connectors: config.connectors,
+  committers: committers, logger: logger
+)
+
+%w[INT TERM].each { |signal| trap(signal) { syncer.stop } }
+
+logger.info("syncing #{config.connectors.size} connector(s) from #{config.offsets_topic} " \
+            "every #{config.interval_seconds}s")
+begin
+  syncer.run(interval_seconds: config.interval_seconds)
+ensure
+  reader.close
+  committers.each_value(&:close)
+  logger.info("stopped")
+end
