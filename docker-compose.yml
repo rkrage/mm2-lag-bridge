@@ -1,5 +1,6 @@
-# A complete local example: MirrorMaker 2 mirrors `orders` from `source` to `target`, and mm2-lag-bridge copies its
-# progress into the `mm2-source-to-target` consumer group on `source`. See the README.
+# Dependencies for running mm2-lag-bridge locally: two Kafka clusters and a Connect worker where MirrorMaker 2 mirrors
+# `orders` from `source` to `target`. mm2-lag-bridge itself runs on the host (see the README); it reaches the clusters
+# on localhost:19092 (source) and localhost:29092 (target).
 
 x-kafka: &kafka
   image: apache/kafka:3.9.1
@@ -12,9 +13,9 @@ x-kafka: &kafka
 x-kafka-env: &kafka-env
   KAFKA_NODE_ID: 1
   KAFKA_PROCESS_ROLES: broker,controller
-  KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
   KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+  KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,HOST:PLAINTEXT
   KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
   KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
   KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
@@ -24,15 +25,19 @@ x-kafka-env: &kafka-env
 services:
   source:
     <<: *kafka
+    ports: ["19092:19092"]
     environment:
       <<: *kafka-env
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://source:9092
+      KAFKA_LISTENERS: PLAINTEXT://:9092,HOST://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://source:9092,HOST://localhost:19092
 
   target:
     <<: *kafka
+    ports: ["29092:29092"]
     environment:
       <<: *kafka-env
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://target:9092
+      KAFKA_LISTENERS: PLAINTEXT://:9092,HOST://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://target:9092,HOST://localhost:29092
 
   connect:
     image: apache/kafka:3.9.1
@@ -51,11 +56,3 @@ services:
     depends_on:
       source: { condition: service_healthy }
       connect: { condition: service_started }
-
-  mm2-lag-bridge:
-    build: .
-    volumes:
-      - ./example/config.yml:/config/config.yml:ro
-    depends_on:
-      setup: { condition: service_completed_successfully }
-    restart: on-failure

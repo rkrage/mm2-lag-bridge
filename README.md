@@ -64,26 +64,28 @@ Permissions:
 Requires Ruby 3.1+.
 
 ```sh
-bundle install
-bundle exec exe/mm2-lag-bridge config.yml
+gem install mm2-lag-bridge
+mm2-lag-bridge config.yml
 ```
 
-Or with Docker:
-
-```sh
-docker build -t mm2-lag-bridge .
-docker run -v "$PWD/config.yml:/config/config.yml:ro" mm2-lag-bridge
-```
+From a checkout, use `bundle install` and `bundle exec exe/mm2-lag-bridge config.yml`.
 
 ## Example
 
-`docker-compose.yml` runs a complete setup: two Kafka clusters, a Connect worker mirroring `orders` from `source` to
-`target` with `MirrorSourceConnector`, and mm2-lag-bridge keeping the `mm2-source-to-target` group in step.
+`docker-compose.yml` runs the dependencies: two Kafka clusters and a Connect worker mirroring `orders` from `source`
+to `target` with `MirrorSourceConnector`. mm2-lag-bridge runs on your machine against them, using
+`example/config.yml`.
 
 ```sh
-docker compose up -d --build
+docker compose up -d
+bundle install
+bundle exec exe/mm2-lag-bridge example/config.yml
+```
 
-# The group on the source cluster now tracks MM2's progress
+In another terminal:
+
+```sh
+# The mm2-source-to-target group on the source cluster now tracks MM2's progress
 docker compose exec source /opt/kafka/bin/kafka-consumer-groups.sh \
   --bootstrap-server source:9092 --describe --group mm2-source-to-target
 
@@ -94,9 +96,9 @@ seq 1 500 | docker compose exec -T source /opt/kafka/bin/kafka-console-producer.
 
 # Start it again and lag clears
 docker compose start connect
-
-docker compose down -v
 ```
+
+`docker compose down -v` cleans up.
 
 ## Development
 
