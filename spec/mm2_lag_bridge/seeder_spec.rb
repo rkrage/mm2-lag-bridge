@@ -38,10 +38,18 @@ RSpec.describe MM2LagBridge::Seeder do
     expect(result).to be_empty
   end
 
-  it "prefers MM2's start group over the reset policy" do
-    seeder.seed(group: "mm2-group", partitions: [p(1), p(2)], reset_policy: "earliest", start_group: "mirrormaker-legacy")
+  it "doesn't seed when MM2 starts from a different group" do
+    result = seeder.seed(group: "mm2-group", partitions: [p(1), p(2)], reset_policy: "earliest",
+                         start_group: "mirrormaker-legacy")
 
-    expect(committer.commits).to eq([["mm2-group", { ["orders", 1] => 70, ["orders", 2] => 20 }]])
+    expect(committer.commits).to be_empty
+    expect(result).to be_empty
+  end
+
+  it "seeds when MM2's start group is the same group" do
+    seeder.seed(group: "mm2-group", partitions: [p(2)], reset_policy: "earliest", start_group: "mm2-group")
+
+    expect(committer.commits).to eq([["mm2-group", { ["orders", 2] => 20 }]])
   end
 
   it "doesn't seed for a reset policy of none" do
