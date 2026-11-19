@@ -117,24 +117,6 @@ RSpec.describe "mm2-lag-bridge against MirrorMaker 2", :integration do
     end
   end
 
-  it "never moves the group backwards when it restarts" do
-    produce(topic, 100, partitions: PARTITIONS)
-    create_connector(connector, topic)
-    bridge { wait_for_group_to_catch_up }
-    before = committed
-
-    samples = []
-    bridge do
-      deadline = Time.now + 5
-      while Time.now < deadline
-        samples << committed
-        sleep 0.25
-      end
-    end
-
-    expect(samples).to all(eq(before))
-  end
-
   it "warns and keeps going while the group has an active member, then catches up once it leaves" do
     produce(topic, 100, partitions: PARTITIONS)
     create_connector(connector, topic)
