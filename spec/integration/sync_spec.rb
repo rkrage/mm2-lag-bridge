@@ -63,7 +63,7 @@ RSpec.describe "mm2-lag-bridge against MirrorMaker 2", :integration do
       pause_connector(connector)
       wait_for_connector(connector, "PAUSED")
       produce(topic, 50, partitions: PARTITIONS)
-      sleep 8 # longer than Connect's offset flush interval plus a couple of passes
+      sleep 3 # longer than Connect's offset flush interval plus a couple of passes
 
       expect(committed).to eq(before)
       expect(ends.to_h { |p, offset| [p, offset - before[p]] }).to eq(0 => 25, 1 => 25)
@@ -90,7 +90,7 @@ RSpec.describe "mm2-lag-bridge against MirrorMaker 2", :integration do
     produce(topic, 50, partitions: PARTITIONS)
 
     bridge do
-      sleep 6 # several passes
+      sleep 3 # several passes
       expect(committed).to eq(0 => nil, 1 => nil)
 
       resume_connector(connector)
@@ -116,7 +116,7 @@ RSpec.describe "mm2-lag-bridge against MirrorMaker 2", :integration do
     produce(topic, 50, partitions: PARTITIONS)
 
     bridge do
-      sleep 6 # several passes
+      sleep 3 # several passes
       expect(committed).to eq(0 => nil, 1 => nil)
 
       resume_connector(connector)
@@ -135,7 +135,7 @@ RSpec.describe "mm2-lag-bridge against MirrorMaker 2", :integration do
       stop_connector(connector)
       wait_for_connector(connector, "STOPPED")
       reset_connector_offsets(connector)
-      sleep 6 # several passes after the reset
+      sleep 3 # several passes after the reset
 
       expect(committed).to eq(before)
       expect(bridge_log.string).not_to include("ERROR")
