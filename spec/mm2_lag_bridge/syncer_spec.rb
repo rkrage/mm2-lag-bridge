@@ -101,6 +101,19 @@ RSpec.describe MM2LagBridge::Syncer do
     expect(failing.commits).to eq([["mm2-local-to-global", { ["orders", 0] => 11 }]])
   end
 
+  it "warns, rather than erroring, while the group has active members, and retries" do
+    not_empty = MM2LagBridge::GroupCommitter::GroupNotEmpty.new("mm2-local-to-global has active members")
+    committers["mm2-local-to-global"] = Fakes::Committer.new(fail_times: 1, error: not_empty)
+    syncer = syncer(Fakes::Reader.new([offset("local-to-global", "orders", 0, 10)], []))
+
+    syncer.sync(max_seconds: 5)
+    expect(log.string).to include("WARN", "mm2-local-to-global has active members")
+    expect(log.string).not_to include("ERROR")
+
+    syncer.sync(max_seconds: 5)
+    expect(committers["mm2-local-to-global"].commits).to eq([["mm2-local-to-global", { ["orders", 0] => 11 }]])
+  end
+
   describe "assigned partitions without MM2 offsets" do
     let(:source) do
       Fakes::Source.new(

@@ -40,16 +40,20 @@ module Fakes
   # Stands in for Rdkafka::Admin#alter_consumer_group_offsets.
   class Admin
     Report = Struct.new(:partitions)
-    Handle = Struct.new(:report) do
+    Handle = Struct.new(:report, :error) do
       def wait(**)
+        raise error if error
+
         report
       end
     end
 
     attr_reader :calls
 
-    def initialize(errors: {})
+    # errors: { [topic, partition] => RdkafkaError } per partition; raise: an error for the whole request
+    def initialize(errors: {}, raise: nil)
       @errors = errors
+      @raise = raise
       @calls = []
     end
 
@@ -60,7 +64,7 @@ module Fakes
           { topic: topic, partition: p.partition, offset: p.offset, error: @errors[[topic, p.partition]] }
         end
       end
-      Handle.new(Report.new(partitions))
+      Handle.new(Report.new(partitions), @raise)
     end
   end
 
@@ -68,15 +72,16 @@ module Fakes
   class Committer
     attr_reader :commits
 
-    def initialize(fail_times: 0)
+    def initialize(fail_times: 0, error: RuntimeError.new("broker unavailable"))
       @commits = []
       @fail_times = fail_times
+      @error = error
     end
 
     def commit(group, offsets)
       if @fail_times.positive?
         @fail_times -= 1
-        raise "broker unavailable"
+        raise @error
       end
       @commits << [group, offsets.to_h { |source, offset| [[source.topic, source.partition], offset] }]
     end

@@ -83,6 +83,27 @@ RSpec.describe "mm2-lag-bridge against MirrorMaker 2", :integration do
     thread&.join(10)
   end
 
+  it "warns and keeps going while the group has an active member, then catches up once it leaves" do
+    member = Rdkafka::Config.new("bootstrap.servers" => SOURCE, "group.id" => group,
+                                 "enable.auto.commit" => false).consumer
+    member.subscribe(TOPIC)
+    wait_until("the member to join the group") { member.poll(200) || !member.assignment.empty? }
+
+    run_app do
+      wait_until("a warning about the active member") { log.string.include?("#{group} has active members") }
+      expect(log.string).not_to include("ERROR")
+      expect(committed_offsets.values).to all(be_nil)
+
+      member.close
+      wait_until("the group to catch up once the member left") { committed_offsets == end_offsets }
+    end
+  rescue RuntimeError
+    puts log.string
+    raise
+  ensure
+    member&.close
+  end
+
   it "keeps the group at MM2's progress as records are mirrored" do
     run_app do
       wait_until("the group to catch up with the source") { committed_offsets == end_offsets }

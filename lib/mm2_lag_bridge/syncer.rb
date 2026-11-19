@@ -65,6 +65,8 @@ module MM2LagBridge
       @committed[group].merge!(changed)
       @has_offset[group].merge(changed.keys)
       @logger.info("committed #{changed.size} partition(s) to #{group}")
+    rescue GroupCommitter::GroupNotEmpty
+      warn_not_empty(group)
     rescue StandardError => e
       @logger.error("failed to sync #{connector.name} to #{group}: #{e.class}: #{e.message}")
     end
@@ -82,8 +84,15 @@ module MM2LagBridge
       )
       @has_offset[group].merge(found.keys)
       @logger.info("#{found.size} assigned partition(s) without MM2 offsets now have a starting offset in #{group}")
+    rescue GroupCommitter::GroupNotEmpty
+      warn_not_empty(group)
     rescue StandardError => e
       @logger.error("failed to seed #{group}: #{e.class}: #{e.message}")
+    end
+
+    def warn_not_empty(group)
+      @logger.warn("#{group} has active members, so its offsets can't be set from outside it; retrying next pass. " \
+                   "Use a group that nothing consumes from.")
     end
 
     # Sleeps in short steps so stop takes effect quickly.

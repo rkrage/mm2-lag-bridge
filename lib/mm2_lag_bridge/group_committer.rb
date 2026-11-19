@@ -8,6 +8,11 @@ module MM2LagBridge
   class GroupCommitter
     class Error < StandardError; end
 
+    # The group has active members, so the broker rejects commits from outside it ("unknown member").
+    class GroupNotEmpty < Error; end
+
+    NOT_EMPTY = :unknown_member_id
+
     TIMEOUT_MS = 30_000
 
     def self.connect(kafka)
@@ -25,9 +30,17 @@ module MM2LagBridge
         list.add_topic_and_partitions_with_offsets(topic, entries.to_h { |source, offset| [source.partition, offset] })
       end
 
-      report = @admin.alter_consumer_group_offsets(group, list).wait(max_wait_timeout_ms: TIMEOUT_MS)
+      report = begin
+        @admin.alter_consumer_group_offsets(group, list).wait(max_wait_timeout_ms: TIMEOUT_MS)
+      rescue Rdkafka::RdkafkaError => e
+        raise GroupNotEmpty, "#{group} has active members" if e.code == NOT_EMPTY
+
+        raise
+      end
+
       failed = report.partitions.select { |partition| partition[:error] }
       return if failed.empty?
+      raise GroupNotEmpty, "#{group} has active members" if failed.any? { |p| p[:error].code == NOT_EMPTY }
 
       details = failed.map { |p| "#{p[:topic]}-#{p[:partition]}: #{p[:error].message}" }.join(", ")
       raise Error, "failed to commit to #{group}: #{details}"
