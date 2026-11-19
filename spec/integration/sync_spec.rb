@@ -1,119 +1,157 @@
 # frozen_string_literal: true
 
-require "logger"
-require "net/http"
-require "securerandom"
-require "stringio"
+require_relative "support/stack"
 
-# Runs against the docker compose stack (`docker compose up -d`): MM2 mirrors `orders` from the source cluster
-# (localhost:19092) to the target (localhost:29092), and its Connect worker's REST API is on localhost:8083.
+# Each example creates its own topic, MirrorSourceConnector and consumer group, so examples don't affect each other.
 RSpec.describe "mm2-lag-bridge against MirrorMaker 2", :integration do
-  SOURCE = "localhost:19092"
-  TARGET = "localhost:29092"
-  CONNECT = URI("http://localhost:8083")
-  CONNECTOR = "mirror-source"
-  TOPIC = "orders"
-  TIMEOUT = 90
+  include Stack
 
-  # A fresh group per run, so earlier runs don't affect this one.
-  let(:group) { "mm2-lag-bridge-test-#{SecureRandom.hex(4)}" }
-  let(:log) { StringIO.new }
-  let(:config) do
-    MM2LagBridge::Config.new(
-      "interval_seconds" => 1,
-      "connect" => {
-        "offsets_topic" => "mm2-example-offsets",
-        "configs_topic" => "mm2-example-configs",
-        "kafka" => { "bootstrap.servers" => TARGET },
-      },
-      "connectors" => [{ "name" => CONNECTOR, "group" => group, "source" => { "bootstrap.servers" => SOURCE } }]
-    )
-  end
-  let(:source) { Rdkafka::Config.new("bootstrap.servers" => SOURCE, "group.id" => group).consumer }
+  PARTITIONS = 2
 
-  before { wait_until("#{CONNECTOR} to be running") { connector_running? } }
-  after { source.close }
+  let(:topic) { unique("it") }
+  let(:connector) { unique("it-mirror") }
+  let(:group) { unique("it-group") }
 
-  def connector_running?
-    status = JSON.parse(Net::HTTP.get(CONNECT + "/connectors/#{CONNECTOR}/status"))
-    status.dig("connector", "state") == "RUNNING" && status["tasks"].any? &&
-      status["tasks"].all? { |task| task["state"] == "RUNNING" }
-  rescue SystemCallError, JSON::ParserError
-    false
+  before { create_topic(topic, partitions: PARTITIONS) }
+
+  after do |example|
+    puts "mm2-lag-bridge log:\n#{bridge_log.string}" if example.exception
+    delete_connector(connector)
+    close_source_consumers
   end
 
-  def partitions
-    @partitions ||= Rdkafka::Config.new("bootstrap.servers" => SOURCE).producer.then do |producer|
-      producer.partition_count(TOPIC).tap { producer.close }
-    end
+  def committed = committed_offsets(group, topic, partitions: PARTITIONS)
+  def ends = end_offsets(topic, partitions: PARTITIONS)
+
+  def bridge(&block)
+    run_bridge({ connector => group }, &block)
   end
 
-  def end_offsets
-    Array.new(partitions) { |p| [p, source.query_watermark_offsets(TOPIC, p).last] }.to_h
+  def wait_for_group_to_catch_up
+    wait_until("#{group} to catch up with the source") { committed == ends }
   end
 
-  # nil while the group coordinator isn't ready yet (a fresh cluster answers "not coordinator" at first).
-  def committed_offsets
-    list = Rdkafka::Consumer::TopicPartitionList.new
-    list.add_topic(TOPIC, Array.new(partitions) { |p| p })
-    source.committed(list, 10_000).to_h.fetch(TOPIC).to_h { |p| [p.partition, p.offset] }
-  rescue Rdkafka::RdkafkaError
-    nil
-  end
-
-  def produce(count)
-    producer = Rdkafka::Config.new("bootstrap.servers" => SOURCE).producer
-    Array.new(count) { |i| producer.produce(topic: TOPIC, payload: "test-#{i}", partition: i % partitions) }.each(&:wait)
-  ensure
-    producer&.close
-  end
-
-  def wait_until(description, timeout: TIMEOUT)
-    deadline = Time.now + timeout
-    sleep 0.5 until yield || Time.now > deadline
-    raise "timed out waiting for #{description}" unless yield
-  end
-
-  def run_app
-    app = MM2LagBridge::App.new(config, logger: Logger.new(log))
-    thread = Thread.new { app.run }
-    yield
-  ensure
-    app&.stop
-    thread&.join(10)
-  end
-
-  it "warns and keeps going while the group has an active member, then catches up once it leaves" do
-    member = Rdkafka::Config.new("bootstrap.servers" => SOURCE, "group.id" => group,
-                                 "enable.auto.commit" => false).consumer
-    member.subscribe(TOPIC)
-    wait_until("the member to join the group") { member.poll(200) || !member.assignment.empty? }
-
-    run_app do
-      wait_until("a warning about the active member") { log.string.include?("#{group} has active members") }
-      expect(log.string).not_to include("ERROR")
-      expect(committed_offsets.values).to all(be_nil)
-
-      member.close
-      wait_until("the group to catch up once the member left") { committed_offsets == end_offsets }
-    end
-  rescue RuntimeError
-    puts log.string
-    raise
-  ensure
-    member&.close
+  # A connector whose tasks are assigned the (empty) topic, then paused, so records produced afterwards are on
+  # assigned partitions that MM2 hasn't committed anything for.
+  def create_paused_connector(settings = {})
+    create_connector(connector, topic, settings)
+    wait_for_connector(connector, "RUNNING")
+    pause_connector(connector)
+    wait_for_connector(connector, "PAUSED")
   end
 
   it "keeps the group at MM2's progress as records are mirrored" do
-    run_app do
-      wait_until("the group to catch up with the source") { committed_offsets == end_offsets }
+    produce(topic, 200, partitions: PARTITIONS)
+    create_connector(connector, topic)
 
-      produce(100)
-      expected = end_offsets
-      wait_until("the group to follow 100 new records") { committed_offsets == expected }
+    bridge do
+      wait_for_group_to_catch_up
+
+      produce(topic, 100, partitions: PARTITIONS)
+      wait_for_group_to_catch_up
     end
-  rescue RuntimeError
-    puts log.string
-    raise
+  end
+
+  it "shows lag while MM2 is paused, and clears it when MM2 resumes" do
+    produce(topic, 100, partitions: PARTITIONS)
+    create_connector(connector, topic)
+
+    bridge do
+      wait_for_group_to_catch_up
+      before = committed
+
+      pause_connector(connector)
+      wait_for_connector(connector, "PAUSED")
+      produce(topic, 50, partitions: PARTITIONS)
+      sleep 8 # longer than Connect's offset flush interval plus a couple of passes
+
+      expect(committed).to eq(before)
+      expect(ends.to_h { |p, offset| [p, offset - before[p]] }).to eq(0 => 25, 1 => 25)
+
+      resume_connector(connector)
+      wait_for_group_to_catch_up
+    end
+  end
+
+  it "seeds assigned partitions MM2 hasn't committed, so their lag shows (earliest)" do
+    create_paused_connector
+    produce(topic, 50, partitions: PARTITIONS)
+
+    bridge do
+      wait_until("the group to be seeded at the start of each partition") { committed == { 0 => 0, 1 => 0 } }
+
+      resume_connector(connector)
+      wait_for_group_to_catch_up
+    end
+  end
+
+  it "doesn't seed partitions when the connector resets to latest" do
+    create_paused_connector("source.consumer.auto.offset.reset" => "latest")
+    produce(topic, 50, partitions: PARTITIONS)
+
+    bridge do
+      sleep 6 # several passes
+      expect(committed).to eq(0 => nil, 1 => nil)
+
+      resume_connector(connector)
+      produce(topic, 10, partitions: PARTITIONS)
+      wait_for_group_to_catch_up
+    end
+  end
+
+  it "leaves the group alone when MM2's offsets are reset" do
+    produce(topic, 100, partitions: PARTITIONS)
+    create_connector(connector, topic)
+
+    bridge do
+      wait_for_group_to_catch_up
+      before = committed
+
+      stop_connector(connector)
+      wait_for_connector(connector, "STOPPED")
+      reset_connector_offsets(connector)
+      sleep 6 # several passes after the reset
+
+      expect(committed).to eq(before)
+      expect(bridge_log.string).not_to include("ERROR")
+    end
+  end
+
+  it "never moves the group backwards when it restarts" do
+    produce(topic, 100, partitions: PARTITIONS)
+    create_connector(connector, topic)
+    bridge { wait_for_group_to_catch_up }
+    before = committed
+
+    samples = []
+    bridge do
+      deadline = Time.now + 5
+      while Time.now < deadline
+        samples << committed
+        sleep 0.25
+      end
+    end
+
+    expect(samples).to all(eq(before))
+  end
+
+  it "warns and keeps going while the group has an active member, then catches up once it leaves" do
+    produce(topic, 100, partitions: PARTITIONS)
+    create_connector(connector, topic)
+    member = Rdkafka::Config.new("bootstrap.servers" => Stack::SOURCE, "group.id" => group,
+                                 "enable.auto.commit" => false).consumer
+    member.subscribe(topic)
+    wait_until("the member to join the group") { member.poll(200) || !member.assignment.empty? }
+
+    bridge do
+      wait_until("a warning about the active member") { bridge_log.string.include?("#{group} has active members") }
+      expect(bridge_log.string).not_to include("ERROR")
+      expect(committed.values).to all(be_nil)
+
+      member.close
+      wait_for_group_to_catch_up
+    end
+  ensure
+    member&.close
   end
 end
