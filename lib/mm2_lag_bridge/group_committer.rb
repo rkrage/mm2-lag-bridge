@@ -13,6 +13,9 @@ module MM2LagBridge
 
     NOT_EMPTY = :unknown_member_id
 
+    # The group's coordinator isn't available yet. Brokers set coordinators up on demand, so it's temporary.
+    COORDINATOR_NOT_READY = %i[not_coordinator coordinator_not_available coordinator_load_in_progress].freeze
+
     TIMEOUT_MS = 30_000
 
     def self.connect(kafka)
@@ -41,6 +44,9 @@ module MM2LagBridge
       failed = report.partitions.select { |partition| partition[:error] }
       return if failed.empty?
       raise GroupNotEmpty, "#{group} has active members" if failed.any? { |p| p[:error].code == NOT_EMPTY }
+
+      not_ready = failed.find { |p| COORDINATOR_NOT_READY.include?(p[:error].code) }
+      raise not_ready[:error] if not_ready
 
       details = failed.map { |p| "#{p[:topic]}-#{p[:partition]}: #{p[:error].message}" }.join(", ")
       raise Error, "failed to commit to #{group}: #{details}"

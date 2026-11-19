@@ -68,7 +68,7 @@ module MM2LagBridge
     rescue GroupCommitter::GroupNotEmpty
       warn_not_empty(group)
     rescue StandardError => e
-      @logger.error("failed to sync #{connector.name} to #{group}: #{e.class}: #{e.message}")
+      log_failure("failed to sync #{connector.name} to #{group}", e)
     end
 
     # Partitions with MM2 offsets are left to commit_offsets, even if their last commit failed.
@@ -87,12 +87,21 @@ module MM2LagBridge
     rescue GroupCommitter::GroupNotEmpty
       warn_not_empty(group)
     rescue StandardError => e
-      @logger.error("failed to seed #{group}: #{e.class}: #{e.message}")
+      log_failure("failed to seed #{group}", e)
     end
 
     def warn_not_empty(group)
       @logger.warn("#{group} has active members, so its offsets can't be set from outside it; retrying next pass. " \
                    "Use a group that nothing consumes from.")
+    end
+
+    # A group coordinator that isn't ready yet (e.g. on a cluster that has never had a group) is expected and temporary.
+    def log_failure(message, error)
+      if error.is_a?(Rdkafka::RdkafkaError) && GroupCommitter::COORDINATOR_NOT_READY.include?(error.code)
+        @logger.warn("#{message}: the group coordinator isn't ready yet (#{error.code}); retrying next pass")
+      else
+        @logger.error("#{message}: #{error.class}: #{error.message}")
+      end
     end
 
     # Sleeps in short steps so stop takes effect quickly.

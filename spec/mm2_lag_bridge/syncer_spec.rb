@@ -114,6 +114,19 @@ RSpec.describe MM2LagBridge::Syncer do
     expect(committers["mm2-local-to-global"].commits).to eq([["mm2-local-to-global", { ["orders", 0] => 11 }]])
   end
 
+  it "warns, rather than erroring, while the group coordinator isn't ready, and retries" do
+    not_coordinator = Rdkafka::RdkafkaError.new(16)
+    committers["mm2-local-to-global"] = Fakes::Committer.new(fail_times: 1, error: not_coordinator)
+    syncer = syncer(Fakes::Reader.new([offset("local-to-global", "orders", 0, 10)], []))
+
+    syncer.sync(max_seconds: 5)
+    expect(log.string).to include("WARN", "coordinator isn't ready yet (not_coordinator)")
+    expect(log.string).not_to include("ERROR")
+
+    syncer.sync(max_seconds: 5)
+    expect(committers["mm2-local-to-global"].commits).to eq([["mm2-local-to-global", { ["orders", 0] => 11 }]])
+  end
+
   describe "assigned partitions without MM2 offsets" do
     let(:source) do
       Fakes::Source.new(

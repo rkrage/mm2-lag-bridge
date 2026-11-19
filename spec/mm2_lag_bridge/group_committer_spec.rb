@@ -28,6 +28,13 @@ RSpec.describe MM2LagBridge::GroupCommitter do
       .to raise_error(MM2LagBridge::GroupCommitter::GroupNotEmpty)
   end
 
+  it "raises the coordinator error when a partition is rejected because the coordinator isn't ready" do
+    admin = Fakes::Admin.new(errors: { ["orders", 0] => Rdkafka::RdkafkaError.new(16) })
+
+    expect { described_class.new(admin).commit("mm2-group", source("orders", 0) => 1) }
+      .to raise_error(Rdkafka::RdkafkaError) { |e| expect(e.code).to eq(:not_coordinator) }
+  end
+
   it "lets other request errors through" do
     admin = Fakes::Admin.new(raise: Rdkafka::RdkafkaError.new(15))
 
