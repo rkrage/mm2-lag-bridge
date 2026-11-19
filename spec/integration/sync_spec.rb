@@ -99,6 +99,31 @@ RSpec.describe "mm2-lag-bridge against MirrorMaker 2", :integration do
     end
   end
 
+  it "seeds partitions when MM2 starts from this group (consumer.group.id)" do
+    create_paused_connector("consumer.group.id" => group)
+    produce(topic, 50, partitions: PARTITIONS)
+
+    bridge do
+      wait_until("the group to be seeded at the start of each partition") { committed == { 0 => 0, 1 => 0 } }
+
+      resume_connector(connector)
+      wait_for_group_to_catch_up
+    end
+  end
+
+  it "doesn't seed partitions when MM2 starts from another group (source.consumer.group.id)" do
+    create_paused_connector("source.consumer.group.id" => unique("it-other-group"))
+    produce(topic, 50, partitions: PARTITIONS)
+
+    bridge do
+      sleep 6 # several passes
+      expect(committed).to eq(0 => nil, 1 => nil)
+
+      resume_connector(connector)
+      wait_for_group_to_catch_up
+    end
+  end
+
   it "leaves the group alone when MM2's offsets are reset" do
     produce(topic, 100, partitions: PARTITIONS)
     create_connector(connector, topic)
