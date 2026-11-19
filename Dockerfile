@@ -13,7 +13,8 @@ FROM ruby:3.4-slim
 ENV BUNDLE_WITHOUT=development
 WORKDIR /app
 COPY --from=build /usr/local/bundle /usr/local/bundle
-COPY Gemfile mm2-lag-bridge.gemspec ./
+# Gemfile.lock isn't checked in (this is a library); reuse the one resolved in the build stage.
+COPY --from=build /app/Gemfile /app/Gemfile.lock /app/mm2-lag-bridge.gemspec ./
 COPY lib lib
 COPY exe exe
 
