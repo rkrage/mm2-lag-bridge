@@ -5,7 +5,8 @@ require_relative "lib/mm2_lag_bridge/version"
 Gem::Specification.new do |spec|
   spec.name = "mm2-lag-bridge"
   spec.version = MM2LagBridge::VERSION
-  spec.authors = ["mm2-lag-bridge contributors"]
+  spec.authors = ["Ryan Krage"]
+  spec.email = ["krage.ryan@gmail.com"]
   spec.summary = "Copies MirrorMaker 2's replication progress into consumer groups on the source cluster"
   spec.description = <<~DESC
     MirrorMaker 2 tracks progress in Kafka Connect's offsets topic, not in a consumer group, so consumer-group lag tools
