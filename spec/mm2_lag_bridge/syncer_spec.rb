@@ -3,12 +3,12 @@
 require "logger"
 require "stringio"
 
-RSpec.describe Mm2CgSync::Syncer do
+RSpec.describe Mm2LagBridge::Syncer do
   let(:log) { StringIO.new }
   let(:connectors) do
     [
-      Mm2CgSync::Config::Connector.new(name: "local-to-global", group: "mm2-local-to-global", source_kafka: {}),
-      Mm2CgSync::Config::Connector.new(name: "global-to-local", group: "mm2-global-to-local", source_kafka: {}),
+      Mm2LagBridge::Config::Connector.new(name: "local-to-global", group: "mm2-local-to-global", source_kafka: {}),
+      Mm2LagBridge::Config::Connector.new(name: "global-to-local", group: "mm2-global-to-local", source_kafka: {}),
     ]
   end
   let(:local_committer) { Fakes::Committer.new }
@@ -16,7 +16,7 @@ RSpec.describe Mm2CgSync::Syncer do
   let(:committers) { { "mm2-local-to-global" => local_committer, "mm2-global-to-local" => global_committer } }
   let(:source) { Fakes::Source.new }
   let(:seeders) do
-    committers.transform_values { |committer| Mm2CgSync::Seeder.new(source: source, committer: committer) }
+    committers.transform_values { |committer| Mm2LagBridge::Seeder.new(source: source, committer: committer) }
   end
   let(:configs_reader) { Fakes::Reader.new }
 
@@ -35,7 +35,7 @@ RSpec.describe Mm2CgSync::Syncer do
   end
 
   def p(topic, partition)
-    Mm2CgSync::OffsetStore::SourcePartition.new(topic, partition)
+    Mm2LagBridge::OffsetStore::SourcePartition.new(topic, partition)
   end
 
   def syncer(offsets_reader)

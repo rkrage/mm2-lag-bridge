@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "mm2_cg_sync"
+require "mm2_lag_bridge"
 require_relative "support/fakes"
 
 RSpec.configure do |config|

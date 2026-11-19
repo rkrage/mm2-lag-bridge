@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-RSpec.describe Mm2CgSync::ConfigsStore do
+RSpec.describe Mm2LagBridge::ConfigsStore do
   subject(:store) { described_class.new }
 
   def connector(name, settings = {})
@@ -18,7 +18,7 @@ RSpec.describe Mm2CgSync::ConfigsStore do
   def partitions(*names)
     names.map do |name|
       topic, _, partition = name.rpartition("-")
-      Mm2CgSync::OffsetStore::SourcePartition.new(topic, partition.to_i)
+      Mm2LagBridge::OffsetStore::SourcePartition.new(topic, partition.to_i)
     end.to_set
   end
 

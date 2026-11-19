@@ -1,4 +1,4 @@
-# mm2-cg-sync
+# mm2-lag-bridge
 
 Copies MirrorMaker 2's replication progress into consumer groups on the source cluster, so ordinary consumer-group
 lag tools ([klag-exporter](https://github.com/softwaremill/klag-exporter), [KMinion](https://github.com/redpanda-data/kminion),
@@ -47,7 +47,7 @@ connectors:
       bootstrap.servers: source:9092
       security.protocol: SASL_SSL
       sasl.mechanism: SCRAM-SHA-512
-      sasl.username: mm2-cg-sync
+      sasl.username: mm2-lag-bridge
       sasl.password: <%= ENV.fetch("SOURCE_PASSWORD") %>
 ```
 
@@ -65,20 +65,20 @@ Requires Ruby 3.1+.
 
 ```sh
 bundle install
-bundle exec exe/mm2-cg-sync config.yml
+bundle exec exe/mm2-lag-bridge config.yml
 ```
 
 Or with Docker:
 
 ```sh
-docker build -t mm2-cg-sync .
-docker run -v "$PWD/config.yml:/config/config.yml:ro" mm2-cg-sync
+docker build -t mm2-lag-bridge .
+docker run -v "$PWD/config.yml:/config/config.yml:ro" mm2-lag-bridge
 ```
 
 ## Example
 
 `docker-compose.yml` runs a complete setup: two Kafka clusters, a Connect worker mirroring `orders` from `source` to
-`target` with `MirrorSourceConnector`, and mm2-cg-sync keeping the `mm2-source-to-target` group in step.
+`target` with `MirrorSourceConnector`, and mm2-lag-bridge keeping the `mm2-source-to-target` group in step.
 
 ```sh
 docker compose up -d --build

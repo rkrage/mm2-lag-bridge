@@ -4,8 +4,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 
 ENV BUNDLE_WITHOUT=development
 WORKDIR /app
-COPY Gemfile Gemfile.lock mm2-cg-sync.gemspec ./
-COPY lib/mm2_cg_sync/version.rb lib/mm2_cg_sync/version.rb
+COPY Gemfile Gemfile.lock mm2-lag-bridge.gemspec ./
+COPY lib/mm2_lag_bridge/version.rb lib/mm2_lag_bridge/version.rb
 RUN bundle install
 
 FROM ruby:3.4-slim
@@ -13,10 +13,10 @@ FROM ruby:3.4-slim
 ENV BUNDLE_WITHOUT=development
 WORKDIR /app
 COPY --from=build /usr/local/bundle /usr/local/bundle
-COPY Gemfile Gemfile.lock mm2-cg-sync.gemspec ./
+COPY Gemfile Gemfile.lock mm2-lag-bridge.gemspec ./
 COPY lib lib
 COPY exe exe
 
 USER nobody
-ENTRYPOINT ["bundle", "exec", "exe/mm2-cg-sync"]
+ENTRYPOINT ["bundle", "exec", "exe/mm2-lag-bridge"]
 CMD ["/config/config.yml"]

@@ -1,4 +1,4 @@
-# A complete local example: MirrorMaker 2 mirrors `orders` from `source` to `target`, and mm2-cg-sync copies its
+# A complete local example: MirrorMaker 2 mirrors `orders` from `source` to `target`, and mm2-lag-bridge copies its
 # progress into the `mm2-source-to-target` consumer group on `source`. See the README.
 
 x-kafka: &kafka
@@ -52,7 +52,7 @@ services:
       source: { condition: service_healthy }
       connect: { condition: service_started }
 
-  mm2-cg-sync:
+  mm2-lag-bridge:
     build: .
     volumes:
       - ./example/config.yml:/config/config.yml:ro

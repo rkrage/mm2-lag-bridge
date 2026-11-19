@@ -2,7 +2,7 @@
 
 require "rdkafka"
 
-module Mm2CgSync
+module Mm2LagBridge
   # Read-only lookups on a source cluster: groups' committed offsets and partitions' watermarks.
   class SourceCluster
     TIMEOUT_MS = 30_000
@@ -46,7 +46,7 @@ module Mm2CgSync
     private
 
     def consumer(group)
-      @consumers[group] ||= @consumer_for.call(group || "mm2-cg-sync")
+      @consumers[group] ||= @consumer_for.call(group || "mm2-lag-bridge")
     end
   end
 end

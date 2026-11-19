@@ -2,7 +2,7 @@
 
 require "json"
 
-module Mm2CgSync
+module Mm2LagBridge
   # Latest MirrorMaker 2 offset per source partition, built from Kafka Connect's offsets topic.
   #
   # MirrorSourceConnector writes records like:

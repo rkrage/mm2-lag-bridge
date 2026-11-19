@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-RSpec.describe Mm2CgSync::SourceCluster do
+RSpec.describe Mm2LagBridge::SourceCluster do
   # Stands in for the consumer librdkafka uses to read a group's committed offsets.
   let(:consumer_class) do
     Class.new do
@@ -36,7 +36,7 @@ RSpec.describe Mm2CgSync::SourceCluster do
   end
 
   def p(topic, partition)
-    Mm2CgSync::OffsetStore::SourcePartition.new(topic, partition)
+    Mm2LagBridge::OffsetStore::SourcePartition.new(topic, partition)
   end
 
   it "returns committed offsets for the partitions that have them" do

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-RSpec.describe Mm2CgSync::TopicReader do
+RSpec.describe Mm2LagBridge::TopicReader do
   def message(partition, offset)
     Fakes::Message.new(partition: partition, offset: offset, key: "k#{partition}-#{offset}", payload: "v#{offset}")
   end

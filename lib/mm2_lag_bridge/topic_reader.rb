@@ -2,7 +2,7 @@
 
 require "rdkafka"
 
-module Mm2CgSync
+module Mm2LagBridge
   # Reads one of Kafka Connect's internal topics from the beginning and follows it. Uses manual assignment, so it never
   # joins or commits to a consumer group.
   class TopicReader
@@ -12,7 +12,7 @@ module Mm2CgSync
       partitions = partition_count(kafka, topic)
       consumer = Rdkafka::Config.new(kafka.merge(
         # librdkafka needs a group id for any consumer, but this one is never joined or committed to.
-        "group.id" => "mm2-cg-sync",
+        "group.id" => "mm2-lag-bridge",
         "enable.auto.commit" => false,
         "enable.auto.offset.store" => false,
         "enable.partition.eof" => false

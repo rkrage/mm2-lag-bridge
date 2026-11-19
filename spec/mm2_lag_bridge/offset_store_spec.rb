@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-RSpec.describe Mm2CgSync::OffsetStore do
+RSpec.describe Mm2LagBridge::OffsetStore do
   subject(:store) { described_class.new }
 
   def key(connector, topic, partition, cluster: "source")
@@ -12,7 +12,7 @@ RSpec.describe Mm2CgSync::OffsetStore do
   end
 
   def partition(topic, number)
-    Mm2CgSync::OffsetStore::SourcePartition.new(topic, number)
+    Mm2LagBridge::OffsetStore::SourcePartition.new(topic, number)
   end
 
   it "reports the next offset to read for each partition" do
