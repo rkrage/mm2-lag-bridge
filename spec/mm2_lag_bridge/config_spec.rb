@@ -2,7 +2,7 @@
 
 require "tempfile"
 
-RSpec.describe Mm2LagBridge::Config do
+RSpec.describe MM2LagBridge::Config do
   let(:settings) do
     {
       "connect" => {
@@ -69,7 +69,7 @@ RSpec.describe Mm2LagBridge::Config do
     it "rejects #{description}" do
       broken = Marshal.load(Marshal.dump(settings)).tap(&change)
 
-      expect { described_class.new(broken) }.to raise_error(Mm2LagBridge::Config::Error)
+      expect { described_class.new(broken) }.to raise_error(MM2LagBridge::Config::Error)
     end
   end
 end

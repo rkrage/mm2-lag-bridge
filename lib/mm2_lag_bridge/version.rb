@@ -1,5 +1,5 @@
 # frozen_string_literal: true
 
-module Mm2LagBridge
+module MM2LagBridge
   VERSION = "0.1.0"
 end

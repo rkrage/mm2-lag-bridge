@@ -3,7 +3,7 @@
 require "erb"
 require "yaml"
 
-module Mm2LagBridge
+module MM2LagBridge
   # Settings from a YAML file (rendered with ERB first, so secrets can come from the environment):
   #
   #   interval_seconds: 10

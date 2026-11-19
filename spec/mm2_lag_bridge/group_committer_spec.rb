@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
-RSpec.describe Mm2LagBridge::GroupCommitter do
+RSpec.describe MM2LagBridge::GroupCommitter do
   def source(topic, partition)
-    Mm2LagBridge::OffsetStore::SourcePartition.new(topic, partition)
+    MM2LagBridge::OffsetStore::SourcePartition.new(topic, partition)
   end
 
   it "commits offsets grouped by topic" do
@@ -18,6 +18,6 @@ RSpec.describe Mm2LagBridge::GroupCommitter do
     admin = Fakes::Admin.new(errors: { ["orders", 1] => Rdkafka::RdkafkaError.new(25) })
 
     expect { described_class.new(admin).commit("mm2-group", source("orders", 0) => 1, source("orders", 1) => 2) }
-      .to raise_error(Mm2LagBridge::GroupCommitter::Error, /orders-1/)
+      .to raise_error(MM2LagBridge::GroupCommitter::Error, /orders-1/)
   end
 end

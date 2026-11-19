@@ -2,7 +2,7 @@
 
 require "rdkafka"
 
-module Mm2LagBridge
+module MM2LagBridge
   # Commits offsets to a consumer group on one cluster. The group must have no active members, which holds for MM2's
   # groups since MM2 never joins them.
   class GroupCommitter

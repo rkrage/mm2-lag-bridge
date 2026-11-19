@@ -3,7 +3,7 @@
 require "logger"
 require "set"
 
-module Mm2LagBridge
+module MM2LagBridge
   # Keeps each connector's consumer group in step with the offsets MM2 has committed to Kafka Connect, and seeds a
   # starting offset for assigned partitions MM2 hasn't committed yet.
   class Syncer

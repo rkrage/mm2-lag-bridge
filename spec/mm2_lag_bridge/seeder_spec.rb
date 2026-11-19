@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-RSpec.describe Mm2LagBridge::Seeder do
+RSpec.describe MM2LagBridge::Seeder do
   let(:committer) { Fakes::Committer.new }
   let(:source) do
     Fakes::Source.new(
@@ -10,7 +10,7 @@ RSpec.describe Mm2LagBridge::Seeder do
   end
 
   def p(partition)
-    Mm2LagBridge::OffsetStore::SourcePartition.new("orders", partition)
+    MM2LagBridge::OffsetStore::SourcePartition.new("orders", partition)
   end
 
   def seeder

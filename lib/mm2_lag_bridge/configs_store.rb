@@ -3,7 +3,7 @@
 require "json"
 require "set"
 
-module Mm2LagBridge
+module MM2LagBridge
   # What each connector is set up to do, built from Kafka Connect's configs topic:
   #
   #   connector-<name>   {"properties": {...}}                                        connector config

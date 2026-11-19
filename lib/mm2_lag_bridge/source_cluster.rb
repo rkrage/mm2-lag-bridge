@@ -2,7 +2,7 @@
 
 require "rdkafka"
 
-module Mm2LagBridge
+module MM2LagBridge
   # Read-only lookups on a source cluster: groups' committed offsets and partitions' watermarks.
   class SourceCluster
     TIMEOUT_MS = 30_000

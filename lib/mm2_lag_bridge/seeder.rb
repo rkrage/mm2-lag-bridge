@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-module Mm2LagBridge
+module MM2LagBridge
   # Gives a group a starting offset for partitions MM2 is assigned but hasn't committed yet, so lag tools can see them.
   # It only seeds an offset that's exactly where MM2 starts, so a deployment resuming from the group behaves just as
   # it would without the seed:

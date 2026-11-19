@@ -8,8 +8,8 @@ require "mm2_lag_bridge"
 path = ARGV.fetch(0) { abort "usage: mm2-lag-bridge CONFIG_FILE" }
 
 begin
-  config = Mm2LagBridge::Config.load(path)
-rescue Mm2LagBridge::Config::Error, SystemCallError, Psych::Exception => e
+  config = MM2LagBridge::Config.load(path)
+rescue MM2LagBridge::Config::Error, SystemCallError, Psych::Exception => e
   abort "invalid config #{path}: #{e.message}"
 end
 
@@ -17,14 +17,14 @@ $stdout.sync = true
 logger = Logger.new($stdout)
 
 readers = [config.offsets_topic, config.configs_topic].map do |topic|
-  Mm2LagBridge::TopicReader.connect(config.connect_kafka, topic)
+  MM2LagBridge::TopicReader.connect(config.connect_kafka, topic)
 end
-committers = config.connectors.to_h { |c| [c.group, Mm2LagBridge::GroupCommitter.connect(c.source_kafka)] }
-sources = config.connectors.to_h { |c| [c.group, Mm2LagBridge::SourceCluster.connect(c.source_kafka)] }
+committers = config.connectors.to_h { |c| [c.group, MM2LagBridge::GroupCommitter.connect(c.source_kafka)] }
+sources = config.connectors.to_h { |c| [c.group, MM2LagBridge::SourceCluster.connect(c.source_kafka)] }
 seeders = committers.to_h do |group, committer|
-  [group, Mm2LagBridge::Seeder.new(source: sources[group], committer: committer)]
+  [group, MM2LagBridge::Seeder.new(source: sources[group], committer: committer)]
 end
-syncer = Mm2LagBridge::Syncer.new(
+syncer = MM2LagBridge::Syncer.new(
   offsets_reader: readers[0], configs_reader: readers[1], connectors: config.connectors,
   committers: committers, seeders: seeders, logger: logger
 )

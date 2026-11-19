@@ -2,7 +2,7 @@
 
 require "rdkafka"
 
-module Mm2LagBridge
+module MM2LagBridge
   # Reads one of Kafka Connect's internal topics from the beginning and follows it. Uses manual assignment, so it never
   # joins or commits to a consumer group.
   class TopicReader
