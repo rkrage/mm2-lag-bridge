@@ -42,6 +42,7 @@ services:
   connect:
     image: apache/kafka:3.9.1
     command: ["/opt/kafka/bin/connect-distributed.sh", "/example/worker.properties"]
+    ports: ["8083:8083"] # REST API, e.g. to pause and resume mirroring
     volumes:
       - ./example:/example:ro
     depends_on:

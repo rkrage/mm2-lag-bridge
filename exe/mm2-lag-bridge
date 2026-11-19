@@ -15,29 +15,10 @@ end
 
 $stdout.sync = true
 logger = Logger.new($stdout)
-
-readers = [config.offsets_topic, config.configs_topic].map do |topic|
-  MM2LagBridge::TopicReader.connect(config.connect_kafka, topic)
-end
-committers = config.connectors.to_h { |c| [c.group, MM2LagBridge::GroupCommitter.connect(c.source_kafka)] }
-sources = config.connectors.to_h { |c| [c.group, MM2LagBridge::SourceCluster.connect(c.source_kafka)] }
-seeders = committers.to_h do |group, committer|
-  [group, MM2LagBridge::Seeder.new(source: sources[group], committer: committer)]
-end
-syncer = MM2LagBridge::Syncer.new(
-  offsets_reader: readers[0], configs_reader: readers[1], connectors: config.connectors,
-  committers: committers, seeders: seeders, logger: logger
-)
-
-%w[INT TERM].each { |signal| trap(signal) { syncer.stop } }
+app = MM2LagBridge::App.new(config, logger: logger)
+%w[INT TERM].each { |signal| trap(signal) { app.stop } }
 
 logger.info("syncing #{config.connectors.size} connector(s) from #{config.offsets_topic} " \
             "every #{config.interval_seconds}s")
-begin
-  syncer.run(interval_seconds: config.interval_seconds)
-ensure
-  readers.each(&:close)
-  committers.each_value(&:close)
-  sources.each_value(&:close)
-  logger.info("stopped")
-end
+app.run
+logger.info("stopped")

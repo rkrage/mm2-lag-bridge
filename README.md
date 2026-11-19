@@ -104,5 +104,9 @@ docker compose start connect
 
 ```sh
 bundle install
-bundle exec rspec
+bundle exec rspec                       # unit tests, no Kafka needed
+
+docker compose up -d                    # integration tests run against the example stack
+bundle exec rspec --tag integration
+docker compose down -v
 ```
