@@ -1,9 +1,11 @@
 # Dependencies for running mm2-lag-bridge locally: two Kafka clusters and a Connect worker where MirrorMaker 2 mirrors
 # `orders` from `source` to `target`. mm2-lag-bridge itself runs on the host (see the README); it reaches the clusters
 # on localhost:19092 (source) and localhost:29092 (target).
+#
+# KAFKA_VERSION sets the brokers' Kafka version, and MM2_VERSION the Connect worker's (defaulting to KAFKA_VERSION).
 
 x-kafka: &kafka
-  image: apache/kafka:3.9.1
+  image: apache/kafka:${KAFKA_VERSION:-3.9.2}
   healthcheck:
     test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
     interval: 5s
@@ -40,7 +42,7 @@ services:
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://target:9092,HOST://localhost:29092
 
   connect:
-    image: apache/kafka:3.9.1
+    image: apache/kafka:${MM2_VERSION:-${KAFKA_VERSION:-3.9.2}}
     command: ["/opt/kafka/bin/connect-distributed.sh", "/example/worker.properties"]
     ports: ["8083:8083"] # REST API, e.g. to pause and resume mirroring
     volumes:
@@ -50,7 +52,7 @@ services:
       target: { condition: service_healthy }
 
   setup:
-    image: apache/kafka:3.9.1
+    image: apache/kafka:${KAFKA_VERSION:-3.9.2}
     command: ["/example/setup.sh"]
     volumes:
       - ./example:/example:ro

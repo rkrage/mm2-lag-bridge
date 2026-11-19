@@ -109,3 +109,7 @@ docker compose up -d                    # integration tests run against the exam
 bundle exec rspec --tag integration
 docker compose down -v
 ```
+
+The stack runs Kafka 3.9.2 by default. `KAFKA_VERSION` sets the brokers' version and `MM2_VERSION` the Connect
+worker's (defaulting to `KAFKA_VERSION`), e.g. `KAFKA_VERSION=4.4.0 docker compose up -d`. CI runs the integration
+tests against every pairing of broker and MM2 versions, using the latest patch of each Kafka release from 3.7 on.
