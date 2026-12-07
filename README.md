@@ -21,10 +21,12 @@ pipeline from an idle one.
    in the group gets the first offset still in the partition, so it shows up in lag tools. That's only when the
    connector uses `auto.offset.reset=earliest` (MM2's default) and no other `source.consumer.group.id` to start from.
    Otherwise, or when the group already has an offset (including after MM2's offsets are reset), the group is left
-   alone until MM2 commits.
+   alone until MM2 commits. Seeding needs the configs topic; without one, partitions MM2 hasn't committed yet don't
+   show up in lag tools.
 
 Notes:
-- **The group lags MM2 by up to Connect's `offset.flush.interval.ms` plus `interval_seconds`.**
+- **The group lags MM2 by up to Connect's `offset.flush.interval.ms` plus `interval_seconds`.** If a pass takes
+  longer than `interval_seconds`, it logs a warning.
 - **When MM2's offsets are reset, the group keeps its offsets** until MM2 commits new ones. If the connector's
   `source.consumer.group.id` is this group, that's where MM2 resumes from.
 - **Use a dedicated group.** MM2 never joins it, so it stays empty and accepts commits. Don't point this at a group
@@ -34,29 +36,48 @@ Notes:
 
 ```yaml
 interval_seconds: 10                         # default 10
-connect:                                     # the Kafka Connect cluster running MirrorSourceConnector
-  offsets_topic: mm2-offsets.source.internal
-  configs_topic: mm2-configs.source.internal
-  kafka:                                     # librdkafka settings for the cluster those topics are on
+halt_on_error: false                         # default false; see Errors below
+
+clusters:                                    # librdkafka settings for each cluster, by name
+  source:
+    bootstrap.servers: source:9092
+    security.protocol: SASL_SSL
+    sasl.mechanism: SCRAM-SHA-512
+    sasl.username: mm2-lag-bridge
+    sasl.password: <%= ENV.fetch("SOURCE_PASSWORD") %>
+  target:
     bootstrap.servers: target:9092
-connectors:
-  - name: MirrorSourceConnector              # connector name, as in the offsets topic
-    group: mm2-source-to-target              # consumer group to commit to, on the source cluster
-    source:                                  # librdkafka settings for the source cluster
-      bootstrap.servers: source:9092
-      security.protocol: SASL_SSL
-      sasl.mechanism: SCRAM-SHA-512
-      sasl.username: mm2-lag-bridge
-      sasl.password: <%= ENV.fetch("SOURCE_PASSWORD") %>
+
+consumer_groups:
+  - name: mm2-source-to-target               # the group to keep in step with MM2
+    cluster: source                          # the cluster it's on: the connector's source
+    kafka_connect:
+      cluster: target                        # the cluster the connector's Kafka Connect topics are on
+      connector_name: MirrorSourceConnector  # the MirrorSourceConnector whose progress it tracks
+      offsets_topic: mm2-offsets.source.internal
+      configs_topic: mm2-configs.source.internal   # optional, for seeding
 ```
+
+List one entry per connector. Each has its own Connect topics, so one process can cover connectors on different
+Connect clusters, e.g. every MSK Connect connector mirroring into the same target.
 
 The file is rendered with ERB, so secrets can come from the environment. Cluster settings are passed to
 [librdkafka](https://github.com/confluentinc/librdkafka/blob/master/CONFIGURATION.md) as-is, so any security setup it
 supports works (SCRAM, PLAIN, mTLS, OAUTHBEARER/OIDC, Kerberos).
 
 Permissions:
-- **Connect cluster:** read the offsets and configs topics.
-- **Source cluster:** describe and read the consumer groups, and read the mirrored topics.
+- **Kafka Connect's cluster:** read the offsets and configs topics.
+- **Each source cluster:** describe and read the consumer groups, and read the mirrored topics.
+
+## Errors
+
+If a cluster or topic can't be reached, or a commit fails, it logs an `ERROR` and retries on the next pass. Only the
+groups that depend on what failed wait; the rest keep syncing. Expected, temporary conditions (a group coordinator
+that isn't ready yet, a group with active members, a slow pass) are logged as `WARN`.
+
+With `halt_on_error: true`, it exits with status 1 on the first `ERROR` instead. Under a supervisor like Kubernetes
+that makes problems with mm2-lag-bridge itself show up as a crash loop, separate from lag alerts, at the cost of
+stopping every group it syncs while one thing is broken.
 
 ## Running
 

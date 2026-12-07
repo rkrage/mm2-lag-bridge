@@ -15,10 +15,15 @@ end
 
 $stdout.sync = true
 logger = Logger.new($stdout)
+Rdkafka::Config.logger = MM2LagBridge::LibrdkafkaLogger.new(logger)
 app = MM2LagBridge::App.new(config, logger: logger)
 %w[INT TERM].each { |signal| trap(signal) { app.stop } }
 
-logger.info("syncing #{config.connectors.size} connector(s) from #{config.offsets_topic} " \
-            "every #{config.interval_seconds}s")
-app.run
+logger.info("syncing #{config.consumer_groups.size} consumer group(s) every #{config.interval_seconds}s")
+begin
+  app.run
+rescue MM2LagBridge::Halt
+  logger.fatal("stopping because halt_on_error is set")
+  exit 1
+end
 logger.info("stopped")

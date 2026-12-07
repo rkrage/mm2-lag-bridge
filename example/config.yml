@@ -1,11 +1,16 @@
 interval_seconds: 5
-connect:
-  offsets_topic: mm2-example-offsets
-  configs_topic: mm2-example-configs
-  kafka:
+
+clusters:
+  source:
+    bootstrap.servers: localhost:19092
+  target:
     bootstrap.servers: localhost:29092
-connectors:
-  - name: mirror-source
-    group: mm2-source-to-target
-    source:
-      bootstrap.servers: localhost:19092
+
+consumer_groups:
+  - name: mm2-source-to-target
+    cluster: source
+    kafka_connect:
+      cluster: target
+      connector_name: mirror-source
+      offsets_topic: mm2-example-offsets
+      configs_topic: mm2-example-configs

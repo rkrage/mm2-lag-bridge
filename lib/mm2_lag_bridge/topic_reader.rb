@@ -20,14 +20,16 @@ module MM2LagBridge
       new(consumer, topic, partitions)
     end
 
+    # Uses a producer's metadata lookup rather than an admin client, because rdkafka's Admin#close hangs for as long as
+    # a request to an unreachable cluster is pending. Auto-creation is off, so a mistyped topic isn't created.
     def self.partition_count(kafka, topic)
-      admin = Rdkafka::Config.new(kafka).admin
-      described = admin.describe_topics([topic]).wait(max_wait_timeout_ms: 30_000).topics.first
-      raise described[:error] if described[:error]
+      producer = Rdkafka::Config.new(kafka.merge("allow.auto.create.topics" => false)).producer
+      count = producer.partition_count(topic)
+      raise Rdkafka::RdkafkaError.new(3, "topic #{topic} not found") unless count.positive?
 
-      described[:partitions].size
+      count
     ensure
-      admin&.close
+      producer&.close
     end
 
     def initialize(consumer, topic, partitions)
@@ -59,11 +61,11 @@ module MM2LagBridge
       end
     end
 
-    # Yields (key, value) for new records until none arrive for a poll, or max_seconds passes.
-    def read(max_seconds:)
-      deadline = monotonic + max_seconds
+    # Yields (key, value) for the records already fetched, until there are none left or the (monotonic) deadline
+    # passes. It doesn't wait for more: librdkafka keeps fetching in the background, so they're there next time.
+    def read(deadline: Float::INFINITY)
       while monotonic < deadline
-        message = @consumer.poll(POLL_MS) or break
+        message = @consumer.poll(0) or break
         yield message.key, message.payload
       end
     end

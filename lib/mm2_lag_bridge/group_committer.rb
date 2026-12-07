@@ -3,8 +3,11 @@
 require "rdkafka"
 
 module MM2LagBridge
-  # Commits offsets to a consumer group on one cluster. The group must have no active members, which holds for MM2's
-  # groups since MM2 never joins them.
+  # Commits offsets to consumer groups on one cluster, from a consumer that never joins them. Kafka accepts that while
+  # the group has no active members, which holds for MM2's groups since MM2 never joins them.
+  #
+  # It uses consumers rather than an admin client because rdkafka's Admin#close hangs for as long as a request to an
+  # unreachable cluster is pending, and consumers close promptly.
   class GroupCommitter
     class Error < StandardError; end
 
@@ -16,14 +19,18 @@ module MM2LagBridge
     # The group's coordinator isn't available yet. Brokers set coordinators up on demand, so it's temporary.
     COORDINATOR_NOT_READY = %i[not_coordinator coordinator_not_available coordinator_load_in_progress].freeze
 
-    TIMEOUT_MS = 30_000
-
     def self.connect(kafka)
-      new(Rdkafka::Config.new(kafka).admin)
+      new(lambda do |group|
+        Rdkafka::Config.new(kafka.merge(
+          "group.id" => group, "enable.auto.commit" => false, "enable.auto.offset.store" => false
+        )).consumer
+      end)
     end
 
-    def initialize(admin)
-      @admin = admin
+    # consumer_for: group id -> consumer. librdkafka commits for the consumer's own group, so there's one per group.
+    def initialize(consumer_for)
+      @consumer_for = consumer_for
+      @consumers = {}
     end
 
     # offsets: { OffsetStore::SourcePartition => next offset to read }
@@ -33,27 +40,15 @@ module MM2LagBridge
         list.add_topic_and_partitions_with_offsets(topic, entries.to_h { |source, offset| [source.partition, offset] })
       end
 
-      report = begin
-        @admin.alter_consumer_group_offsets(group, list).wait(max_wait_timeout_ms: TIMEOUT_MS)
-      rescue Rdkafka::RdkafkaError => e
-        raise GroupNotEmpty, "#{group} has active members" if e.code == NOT_EMPTY
+      (@consumers[group] ||= @consumer_for.call(group)).commit(list, false)
+    rescue Rdkafka::RdkafkaError => e
+      raise GroupNotEmpty, "#{group} has active members" if e.code == NOT_EMPTY
 
-        raise
-      end
-
-      failed = report.partitions.select { |partition| partition[:error] }
-      return if failed.empty?
-      raise GroupNotEmpty, "#{group} has active members" if failed.any? { |p| p[:error].code == NOT_EMPTY }
-
-      not_ready = failed.find { |p| COORDINATOR_NOT_READY.include?(p[:error].code) }
-      raise not_ready[:error] if not_ready
-
-      details = failed.map { |p| "#{p[:topic]}-#{p[:partition]}: #{p[:error].message}" }.join(", ")
-      raise Error, "failed to commit to #{group}: #{details}"
+      raise
     end
 
     def close
-      @admin.close
+      @consumers.each_value(&:close)
     end
   end
 end

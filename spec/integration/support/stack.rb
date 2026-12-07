@@ -5,6 +5,7 @@ require "logger"
 require "net/http"
 require "securerandom"
 require "stringio"
+require "timeout"
 
 # Helpers for driving the docker compose stack (`docker compose up -d`): a source cluster on localhost:19092, a target
 # cluster on localhost:29092, and a Kafka Connect worker (attached to the target) with its REST API on localhost:8083.
@@ -52,6 +53,15 @@ module Stack
   def close_source_consumers
     (@source_consumers || {}).each_value(&:close)
     @source_consumers = {}
+  end
+
+  def topic_exists?(bootstrap_servers, name)
+    admin = Rdkafka::Config.new("bootstrap.servers" => bootstrap_servers).admin
+    admin.describe_topics([name]).wait(max_wait_timeout_ms: 10_000).topics.first[:error].nil?
+  rescue Rdkafka::RdkafkaError
+    false
+  ensure
+    admin&.close
   end
 
   # { partition => next offset to be written }
@@ -121,23 +131,32 @@ module Stack
 
   # --- mm2-lag-bridge ------------------------------------------------------------------------------------------------
 
-  def bridge_config(connectors)
+  # groups: [{ name:, connector:, offsets_topic:, configs_topic: }]. The topics default to the worker's; a nil
+  # configs_topic leaves it out.
+  def bridge_config(groups, halt_on_error: false)
     MM2LagBridge::Config.new(
       "interval_seconds" => 1,
-      "connect" => {
-        "offsets_topic" => OFFSETS_TOPIC,
-        "configs_topic" => CONFIGS_TOPIC,
-        "kafka" => { "bootstrap.servers" => TARGET },
+      "halt_on_error" => halt_on_error,
+      "clusters" => {
+        "source" => { "bootstrap.servers" => SOURCE },
+        "target" => { "bootstrap.servers" => TARGET },
       },
-      "connectors" => connectors.map do |name, group|
-        { "name" => name, "group" => group, "source" => { "bootstrap.servers" => SOURCE } }
+      "consumer_groups" => groups.map do |group|
+        connect = {
+          "cluster" => "target",
+          "connector_name" => group.fetch(:connector),
+          "offsets_topic" => group.fetch(:offsets_topic, OFFSETS_TOPIC),
+          "configs_topic" => group.fetch(:configs_topic, CONFIGS_TOPIC),
+        }
+        { "name" => group.fetch(:name), "cluster" => "source", "kafka_connect" => connect.compact }
       end
     )
   end
 
   # Runs mm2-lag-bridge in a thread for the duration of the block. Its log is in bridge_log.
-  def run_bridge(connectors)
-    app = MM2LagBridge::App.new(bridge_config(connectors), logger: Logger.new(bridge_log))
+  def run_bridge(groups)
+    Rdkafka::Config.logger = MM2LagBridge::LibrdkafkaLogger.new(Logger.new(bridge_log))
+    app = MM2LagBridge::App.new(bridge_config(groups), logger: Logger.new(bridge_log))
     thread = Thread.new { app.run }
     yield
   ensure

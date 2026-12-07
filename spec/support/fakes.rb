@@ -5,10 +5,11 @@ module Fakes
 
   # Stands in for an assigned Rdkafka::Consumer: hands out queued messages, then nil.
   class Consumer
-    attr_reader :assignment, :closed
+    attr_reader :assignment, :closed, :polls
 
     def initialize(messages: [], watermarks: {}, positions: {}, topic: "offsets")
       @messages = messages.dup
+      @polls = []
       @watermarks = watermarks
       @positions = positions
       @topic = topic
@@ -18,7 +19,8 @@ module Fakes
       @assignment = list
     end
 
-    def poll(_timeout_ms)
+    def poll(timeout_ms)
+      @polls << timeout_ms
       @messages.shift
     end
 
@@ -34,37 +36,6 @@ module Fakes
 
     def close
       @closed = true
-    end
-  end
-
-  # Stands in for Rdkafka::Admin#alter_consumer_group_offsets.
-  class Admin
-    Report = Struct.new(:partitions)
-    Handle = Struct.new(:report, :error) do
-      def wait(**)
-        raise error if error
-
-        report
-      end
-    end
-
-    attr_reader :calls
-
-    # errors: { [topic, partition] => RdkafkaError } per partition; raise: an error for the whole request
-    def initialize(errors: {}, raise: nil)
-      @errors = errors
-      @raise = raise
-      @calls = []
-    end
-
-    def alter_consumer_group_offsets(group, list)
-      @calls << [group, list.to_h.transform_values { |partitions| partitions.to_h { |p| [p.partition, p.offset] } }]
-      partitions = list.to_h.flat_map do |topic, entries|
-        entries.map do |p|
-          { topic: topic, partition: p.partition, offset: p.offset, error: @errors[[topic, p.partition]] }
-        end
-      end
-      Handle.new(Report.new(partitions), @raise)
     end
   end
 
@@ -103,9 +74,14 @@ module Fakes
     end
   end
 
+  # Stands in for a ConnectTopic: a store, and whether it's been read in full yet.
+  Topic = Struct.new(:store, :ready) do
+    def ready? = ready
+  end
+
   # Replays a list of [key, value] records, the first pass via catch_up and later ones via read.
   class Reader
-    attr_reader :reads
+    attr_reader :reads, :closed
 
     def initialize(*batches)
       @batches = batches
@@ -117,9 +93,13 @@ module Fakes
       (@batches.shift || []).each { |key, value| block.call(key, value) }
     end
 
-    def read(max_seconds:, &block)
-      @reads << max_seconds
+    def read(deadline:, &block)
+      @reads << :read
       (@batches.shift || []).each { |key, value| block.call(key, value) }
+    end
+
+    def close
+      @closed = true
     end
   end
 end

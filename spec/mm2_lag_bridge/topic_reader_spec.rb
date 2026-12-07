@@ -38,10 +38,18 @@ RSpec.describe MM2LagBridge::TopicReader do
     expect(records(reader, :catch_up).size).to eq(2)
   end
 
-  it "reads new records until a poll comes back empty" do
+  it "reads the records already fetched without waiting for more" do
     consumer = Fakes::Consumer.new(messages: [message(0, 5), message(0, 6)])
     reader = described_class.new(consumer, "offsets", 1)
 
-    expect(records(reader, :read, max_seconds: 5)).to eq([%w[k0-5 v5], %w[k0-6 v6]])
+    expect(records(reader, :read)).to eq([%w[k0-5 v5], %w[k0-6 v6]])
+    expect(consumer.polls.last).to eq(0)
+  end
+
+  it "stops reading at the deadline" do
+    consumer = Fakes::Consumer.new(messages: [message(0, 5)])
+    reader = described_class.new(consumer, "offsets", 1)
+
+    expect(records(reader, :read, deadline: 0)).to be_empty
   end
 end

@@ -1,51 +1,63 @@
 # frozen_string_literal: true
 
 RSpec.describe MM2LagBridge::GroupCommitter do
+  # Stands in for the consumer that commits for one group: records commits, or raises `error`.
+  let(:consumer_class) do
+    Class.new do
+      attr_reader :group, :commits, :closed
+
+      def initialize(group, error)
+        @group = group
+        @error = error
+        @commits = []
+      end
+
+      def commit(list, async)
+        raise @error if @error
+
+        @commits << [list.to_h.transform_values { |partitions| partitions.to_h { |p| [p.partition, p.offset] } }, async]
+      end
+
+      def close
+        @closed = true
+      end
+    end
+  end
+  let(:consumers) { [] }
+
+  def committer(error: nil)
+    described_class.new(->(group) { consumer_class.new(group, error).tap { |consumer| consumers << consumer } })
+  end
+
   def source(topic, partition)
     MM2LagBridge::OffsetStore::SourcePartition.new(topic, partition)
   end
 
-  it "commits offsets grouped by topic" do
-    admin = Fakes::Admin.new
+  it "commits offsets grouped by topic, synchronously, from a consumer for the group" do
+    committer.commit("mm2-group", source("orders", 0) => 42, source("orders", 1) => 7, source("users", 0) => 3)
 
-    described_class.new(admin).commit("mm2-group", source("orders", 0) => 42, source("orders", 1) => 7,
-                                                   source("users", 0) => 3)
+    expect(consumers.map(&:group)).to eq(["mm2-group"])
+    expect(consumers.first.commits).to eq([[{ "orders" => { 0 => 42, 1 => 7 }, "users" => { 0 => 3 } }, false]])
+  end
 
-    expect(admin.calls).to eq([["mm2-group", { "orders" => { 0 => 42, 1 => 7 }, "users" => { 0 => 3 } }]])
+  it "uses one consumer per group, reused across commits, and closes them all" do
+    committer = committer()
+    committer.commit("a", source("orders", 0) => 1)
+    committer.commit("a", source("orders", 0) => 2)
+    committer.commit("b", source("orders", 0) => 1)
+    committer.close
+
+    expect(consumers.map(&:group)).to eq(%w[a b])
+    expect(consumers).to all(have_attributes(closed: true))
   end
 
   it "raises GroupNotEmpty when the group has active members" do
-    admin = Fakes::Admin.new(raise: Rdkafka::RdkafkaError.new(25))
-
-    expect { described_class.new(admin).commit("mm2-group", source("orders", 0) => 1) }
+    expect { committer(error: Rdkafka::RdkafkaError.new(25)).commit("mm2-group", source("orders", 0) => 1) }
       .to raise_error(MM2LagBridge::GroupCommitter::GroupNotEmpty, /mm2-group has active members/)
   end
 
-  it "raises GroupNotEmpty when a partition is rejected for an unknown member" do
-    admin = Fakes::Admin.new(errors: { ["orders", 0] => Rdkafka::RdkafkaError.new(25) })
-
-    expect { described_class.new(admin).commit("mm2-group", source("orders", 0) => 1) }
-      .to raise_error(MM2LagBridge::GroupCommitter::GroupNotEmpty)
-  end
-
-  it "raises the coordinator error when a partition is rejected because the coordinator isn't ready" do
-    admin = Fakes::Admin.new(errors: { ["orders", 0] => Rdkafka::RdkafkaError.new(16) })
-
-    expect { described_class.new(admin).commit("mm2-group", source("orders", 0) => 1) }
+  it "lets other errors through" do
+    expect { committer(error: Rdkafka::RdkafkaError.new(16)).commit("mm2-group", source("orders", 0) => 1) }
       .to raise_error(Rdkafka::RdkafkaError) { |e| expect(e.code).to eq(:not_coordinator) }
-  end
-
-  it "lets other request errors through" do
-    admin = Fakes::Admin.new(raise: Rdkafka::RdkafkaError.new(15))
-
-    expect { described_class.new(admin).commit("mm2-group", source("orders", 0) => 1) }
-      .to raise_error(Rdkafka::RdkafkaError)
-  end
-
-  it "raises when any partition fails" do
-    admin = Fakes::Admin.new(errors: { ["orders", 1] => Rdkafka::RdkafkaError.new(3) })
-
-    expect { described_class.new(admin).commit("mm2-group", source("orders", 0) => 1, source("orders", 1) => 2) }
-      .to raise_error(MM2LagBridge::GroupCommitter::Error, /orders-1/)
   end
 end
