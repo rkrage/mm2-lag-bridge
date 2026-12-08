@@ -58,8 +58,8 @@ consumer_groups:
       configs_topic: mm2-configs.source.internal   # optional, for seeding
 ```
 
-List one entry per connector. Each has its own Connect topics, so one process can cover connectors on different
-Connect clusters, e.g. every MSK Connect connector mirroring into the same target.
+List one entry per connector, with the offsets and configs topics it uses. On a self-hosted cluster every connector
+shares the same pair; on MSK Connect each has its own. Either way, one process can track them all.
 
 The file is rendered with ERB, so secrets can come from the environment. Cluster settings are passed to
 [librdkafka](https://github.com/confluentinc/librdkafka/blob/master/CONFIGURATION.md) as-is, so any security setup it
