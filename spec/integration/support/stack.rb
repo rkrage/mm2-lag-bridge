@@ -70,14 +70,20 @@ module Stack
     Array.new(partitions) { |p| [p, consumer.query_watermark_offsets(topic, p).last] }.to_h
   end
 
-  # { partition => committed offset, or nil }. Returns nil while the group coordinator isn't ready yet (a fresh cluster
-  # answers "not coordinator" at first).
+  # { partition => committed offset, or nil }. Retries while the group's coordinator isn't ready yet: a fresh cluster
+  # sets coordinators up on demand and answers "not coordinator" until then.
   def committed_offsets(group, topic, partitions:)
+    deadline = Time.now + TIMEOUT
     list = Rdkafka::Consumer::TopicPartitionList.new
     list.add_topic(topic, Array.new(partitions) { |p| p })
-    source_consumer(group).committed(list, 10_000).to_h.fetch(topic).to_h { |p| [p.partition, p.offset] }
-  rescue Rdkafka::RdkafkaError
-    nil
+    begin
+      source_consumer(group).committed(list, 10_000).to_h.fetch(topic).to_h { |p| [p.partition, p.offset] }
+    rescue Rdkafka::RdkafkaError => e
+      raise unless MM2LagBridge::GroupCommitter::COORDINATOR_NOT_READY.include?(e.code) && Time.now < deadline
+
+      sleep 0.5
+      retry
+    end
   end
 
   # --- Kafka Connect -------------------------------------------------------------------------------------------------
