@@ -17,6 +17,7 @@ jobs:
 
   integration:
     name: integration (Kafka ${{ matrix.kafka }}, MM2 ${{ matrix.mm2 }})
+    needs: unit # skip the matrix when the unit tests fail
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
